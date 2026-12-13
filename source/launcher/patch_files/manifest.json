@@ -1,0 +1,119 @@
+{
+ "title": "Fate/stay night – patch în română",
+ "version": "0.8",
+ "game_exe": "Fate.exe",
+ "check": {
+  "data.xp3": {
+   "size": 7960837,
+   "md5": "e9e4034f55c5e458cc678f4371b99231"
+  }
+ },
+ "components": [
+  {
+   "id": "prolog",
+   "file": "patch.xp3",
+   "title": "Prologul tradus",
+   "desc": "Textul prologului (zilele 1–3) în română",
+   "delta": "patch.fsd"
+  },
+  {
+   "id": "ui",
+   "file": "patch2.xp3",
+   "title": "Interfața în română",
+   "desc": "Meniuri, butoane, indicii, ecrane de avertisment, imagini redesenate, cartonașe cu date",
+   "delta": "patch2.fsd"
+  },
+  {
+   "id": "saber",
+   "file": "patch3.xp3",
+   "title": "Traseul Fate (Saber)",
+   "desc": "Traseul Fate, zilele 1–3: replici, alegeri, titluri de scene și imagini",
+   "requires": [
+    "prolog",
+    "ui"
+   ],
+   "delta": "patch3.fsd"
+  }
+ ],
+ "options": [
+  {
+   "id": "base",
+   "title": "Prolog + interfață",
+   "desc": "Prologul (zilele 1–3) și toată interfața jocului în română",
+   "parts": [
+    "prolog",
+    "ui"
+   ]
+  },
+  {
+   "id": "fate",
+   "title": "Traseul Fate",
+   "desc": "Traseul Fate (Saber), zilele 1–3, versiune preliminară. Are nevoie de prolog și interfață: se instalează împreună.",
+   "parts": [
+    "saber"
+   ],
+   "requires": [
+    "base"
+   ]
+  },
+  {
+   "id": "ubw",
+   "title": "Unlimited Blade Works",
+   "desc": "În curând: traseul încă nu este tradus.",
+   "soon": true
+  },
+  {
+   "id": "hf",
+   "title": "Heaven's Feel",
+   "desc": "În curând: traseul încă nu este tradus.",
+   "soon": true
+  }
+ ],
+ "music": {
+  "archive": "bgm.xp3",
+  "storage": "bgm45.ogg"
+ },
+ "media": {
+  "title": "Clipuri promoționale, muzică și grafică (materiale protejate)",
+  "note": "Nu fac parte din program și nu sunt în depozitul de cod: se descarcă doar dacă le permite utilizatorul (o singură alegere pentru toate). intro*.xp3 = clipurile, launcher_extras.xp3 = muzica și grafica launcherului. Se încarcă ca fișiere la o versiune (Release) a depozitului; media_release.py completează mărimile și sumele de control.",
+  "base_url": "https://github.com/AAMA-Labs/FSN-Romanian-Patch/releases/download/media-v1/",
+  "files": [
+   {
+    "name": "intro.xp3",
+    "size": 1783643780,
+    "sha256": "f214b3834ebdf4e02b4d7db2d337e36a0ca674df7c76a46b5a1a188888dcfcc6"
+   },
+   {
+    "name": "intro2.xp3",
+    "size": 223495547,
+    "sha256": "90e6b0a4189f2f24cb518be646a2ea4718c0f97712f85c9e82d8fe5f2ae777e8"
+   },
+   {
+    "name": "launcher_extras.xp3",
+    "size": 3422538,
+    "sha256": "a8737c999024f490f148b78f067a895210518d46045368a60dbe776158e3454a"
+   }
+  ]
+ },
+ "game_files": {
+  "Fate.exe": 2856960,
+  "bgimage.xp3": 713398087,
+  "bgm.xp3": 86842710,
+  "fgimage.xp3": 376423490,
+  "image.xp3": 77352353,
+  "sound.xp3": 379822300,
+  "system.xp3": 15109321,
+  "version.xp3": 2104483,
+  "video.xp3": 96060738,
+  "cxdec.tpm": 77824,
+  "dirlist.dll": 61952,
+  "drawer.dll": 57344,
+  "extrans.dll": 237568,
+  "filter.dll": 94208,
+  "firespark.dll": 86016,
+  "krmovie.dll": 94208,
+  "slideopen.dll": 69632,
+  "util.dll": 73728,
+  "wuvorbis.dll": 249856
+ }
+}

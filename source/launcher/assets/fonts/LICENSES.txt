@@ -1,0 +1,3 @@
+Fira Sans (Light, Regular, SemiBold): SIL Open Font License 1.1 - Copyright The Mozilla Foundation, Telefonica S.A., Carrois Apostrophe.
+TeX Gyre Bonum (Regular, Italic): GUST Font License (LPPL-based) - Copyright GUST e-foundry.
+Both licences allow free use and redistribution with the program.

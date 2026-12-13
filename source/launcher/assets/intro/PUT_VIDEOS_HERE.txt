@@ -1,0 +1,56 @@
+INTRO VIDEOS FOR THE LAUNCHER
+=============================
+
+Put your intro videos in THIS folder (source\launcher\assets\intro) and run source\launcher\build.bat.
+build.bat packs every video from here into an archive next to the exe:
+
+      FSN Romanian Patch.exe        <- the launcher
+      intro.xp3                     <- all the videos (intro2.xp3, intro3.xp3 ... when it is more than 1900 MB)
+
+GIVE PLAYERS THE EXE TOGETHER WITH THE intro*.xp3 FILE(S), side by side in the same folder. Without them the
+launcher still works; it just shows the logo and the notice and no video.
+
+When the launcher starts it shows the logo and the fan-project notice, then plays ONE of the videos, picked at
+random (never the same one twice in a row). Esc / Enter / the Skip button skips it. The play button in the top
+corner of the launcher shows the intro again, with another video.
+
+  * Any file name works:  PV01.mkv,  01 opening.mp4 ...  Formats: .mp4 .mkv .webm .m4v .ogv .mov.
+    An .mp4 or .mkv with H.264 video and AAC sound is the safest. AC3 / DTS sound is not played:
+    re-save the audio as AAC.
+  * No size limit for a single video. The videos are NOT put into the exe (the exe unpacks everything it
+    carries at every start, that would make it slow); intro.xp3 is read in place, nothing is unpacked, so
+    the launcher opens as fast as before however big the videos are. The archive keeps the videos as they
+    are (video does not shrink when it is packed), so intro.xp3 is as big as all the videos together.
+  * build.bat only rewrites an archive when the videos in it changed, so a rebuild is quick.
+  * A video that cannot be played is skipped and another one is tried. launcher.log
+    (%APPDATA%\FSN-RO-Patch\launcher.log) names it.
+  * Removing a video from this folder removes it from intro.xp3 at the next build. If the build now needs
+    fewer archives (intro3.xp3 ...), build.bat says that the old ones are left over: delete them yourself.
+
+SAVING DISK SPACE - WHEN THE ORIGINALS CAN GO
+  intro.xp3 holds a complete, byte-for-byte copy of every video, so after a build the videos in this folder
+  are a second copy (the same size again). You can delete them (or move them to another disk) as soon as
+      1. build.bat has finished without an error and intro.xp3 (intro2.xp3 ...) is next to the exe, and
+      2. you have started the new exe and seen the videos play (the play button in the top corner shows the
+         intro again, with another video).
+  A later build with this folder empty does NOT touch intro.xp3: it only says that no videos were found and
+  that the older intro.xp3 is still there. To change the set of videos later, run source\launcher\unpack_intro.bat
+  first: it copies all the videos out of intro.xp3 back into this folder (it never overwrites anything), then
+  add or remove videos and run build.bat again.
+  If you want a safety copy of the intro, keep intro.xp3 (and the exe) somewhere else: it is all you need.
+
+SIZE
+  Everything you put here is downloaded by every player together with the exe. 2 GB of intro is a lot to
+  download for a few seconds of video before the launcher. To make the videos smaller (needs ffmpeg), for
+  example 720p, about 8 Mbit/s, AAC sound:
+      ffmpeg -i big.mkv -c:v libx264 -crf 26 -preset slow -vf scale=1280:-2 -c:a aac -b:a 128k -movflags +faststart small.mp4
+  GitHub releases take files below 2 GiB each, that is why the archive is split at 1900 MB.
+
+GIT
+  GitHub refuses files over 100 MB, so .gitignore keeps the videos of this folder and intro*.xp3 out of Git
+  (only this note is kept). Keep a copy of your videos somewhere else. Share intro.xp3 with the exe through a
+  release or a download link, not through the repository.
+
+TO TRY A VIDEO WITHOUT PACKING
+  Copy it next to FSN Romanian Patch.exe and name it intro.mp4 (intro2.mkv, intro3.webm ... for several): it is
+  played too. Remove it again before you give the exe to anybody.

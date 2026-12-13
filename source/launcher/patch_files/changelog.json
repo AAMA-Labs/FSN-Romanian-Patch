@@ -1,0 +1,80 @@
+[
+ {
+  "version": "0.8",
+  "date": "2026-12-13",
+  "items": [
+   "Nou: la prima pornire apar termenii de utilizare (Confirm sau Refuz): proiect neoficial, toate drepturile asupra jocului aparțin TYPE-MOON",
+   "Important: programul nu conține nimic din joc. Patch-ul se construiește pe calculatorul tău din propria ta copie a jocului, care trebuie să fie întreagă și originală",
+   "Important: clipurile promoționale, muzica, grafica și logo-urile oficiale nu vin cu programul. Le descarci doar dacă permiți (o singură alegere); fără permisiune, aspect simplu și fără muzică",
+   "Nou: Setări (rotița): permiți sau oprești aceste materiale, le descarci sau le ștergi, reglezi volumul muzicii și alegi limba launcherului (alte limbi: în curând)",
+   "Nou: două sertare cu link-uri oficiale (TYPE-MOON; Fate/stay night 2006, Unlimited Blade Works, Heaven's Feel), cu logo-urile oficiale ale seriilor dacă ai permis materialele",
+   "Reparat: după introducere muzica pornește de la început; o descărcare întreruptă și stricată nu mai e socotită terminată. Nou: buton „Sari peste” și pictogramă noi"
+  ]
+ },
+ {
+  "version": "0.7",
+  "date": "2026-12-13",
+  "items": [
+   "Remediat: în prima zi a Traseului Fate, scena în care Taiga țipă la clasă nu mai oprește jocul cu o fereastră de eroare",
+   "Remediat: colțul Tiger Dojo (sfaturile după un final prematur) apare acum în română: întrebarea „Vrei să primești sfaturi?”, avertismentul din imagine și numele vorbitorilor (Taiga, Illya, Liz, Rin, Yukika)",
+   "Remediat: replica „Osu!” din Tiger Dojo și alte câteva cuvinte rămase în japoneză sau scrise greșit în Traseul Fate („kuku”, „cena”, „isprăvă”, „săbiei” ș.a.) au fost corectate",
+   "Nou: introducerea poate reda acum clipuri video lungi (PV-uri, trailere), în .mkv, .mp4 sau .webm; la fiecare pornire se alege unul la întâmplare",
+   "Important: clipurile vin în fișierele intro.xp3 și intro2.xp3. Păstrează-le în același folder cu programul; fără ele, introducerea arată doar logo-ul și avertismentul"
+  ]
+ },
+ {
+  "version": "0.6",
+  "date": "2026-12-13",
+  "items": [
+   "Nou: introducere la pornire, cu logo-ul AAMA Labs animat, o notă că este un proiect de fani neoficial și, când există, un clip video pe tot ecranul („Sari peste” oricând)",
+   "Introducerea se poate opri din „Arată introducerea la pornire” și se poate revedea oricând cu butonul de redare din colț",
+   "Îmbunătățit: fereastră mai mare, cu butoanele de muzică, minimizare și închidere mutate spre colțuri",
+   "Nou: săgețile ↑ ↓ ← → mută selecția între butoane, iar Enter bifează opțiunea"
+  ]
+ },
+ {
+  "version": "0.5",
+  "date": "2026-12-13",
+  "items": [
+   "Îmbunătățit: dacă Traseul Fate este instalat fără prolog sau interfață (jocul îl ignoră), apare „instalat, dar inactiv”, iar „Instalează” completează ce lipsește"
+  ]
+ },
+ {
+  "version": "0.4",
+  "date": "2026-12-13",
+  "items": [
+   "Nou: Traseul Fate (Saber), zilele 1–3, tradus în română: replici, alegeri, titluri de scene, cartonașe cu data și imaginile din incantația Unlimited Blade Works (versiune preliminară)",
+   "Nou: prologul și interfața sunt acum o singură opțiune; Traseul Fate se instalează separat. Unlimited Blade Works și Heaven's Feel apar ca „în curând”",
+   "Nou: cartonașe cu data la începutul zilei, indicator de traseu și ferestre noi, traduse",
+   "Remediat: în bara de sus a jocului, meniurile Sistem și Ecran aveau opțiuni fără text",
+   "Îmbunătățit: barele lungi de pauză din dialoguri sunt acum mai scurte",
+   "Îmbunătățit: ortografie corectată în prolog („vicecăpitan”)"
+  ]
+ },
+ {
+  "version": "0.3",
+  "date": "2026-12-10",
+  "items": [
+   "Nou: la instalare, limba sistemului Windows devine automat japoneză (jocul are nevoie de ea) și revine la dezinstalare; launcherul te avertizează și are butoane pentru limbă și „Repornește acum”",
+   "Îmbunătățit: launcher mai fluid și muzică încărcată mai repede",
+   "Nou: launcherul verifică fișierele patch-ului înainte de instalare"
+  ]
+ },
+ {
+  "version": "0.2",
+  "date": "2026-12-10",
+  "items": [
+   "Nou: interfața în română – meniuri, butoane, indicii și mesaje",
+   "Nou: ecranele ATENȚIE, galeria și lista de finaluri traduse; imagini noi pentru butoane",
+   "Remediat: jocul se bloca în meniul principal"
+  ]
+ },
+ {
+  "version": "0.1",
+  "date": "2026-12-09",
+  "items": [
+   "Nou: prologul (zilele 1–3) tradus în română cu ajutorul inteligenței artificiale",
+   "Nou: diacritice corecte (ă â î ș ț)"
+  ]
+ }
+]

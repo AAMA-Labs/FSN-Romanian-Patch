@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<title>FSN Romanian Patch</title>
+<meta name="viewport" content="width=1120">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- the backdrop fills the whole window, whatever its shape; only the content below it is kept at 1120x700 and scaled (fit() in app.js) -->
+<svg id="sprites" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="g-tv" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a63c4"/><stop offset="1" stop-color="#162a66"/></linearGradient>
+    <linearGradient id="g-ubw" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e2493f"/><stop offset="1" stop-color="#6e1018"/></linearGradient>
+    <linearGradient id="g-hf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#b6508f"/><stop offset="1" stop-color="#2b1235"/></linearGradient>
+    <linearGradient id="g-blade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d6f0"/></linearGradient>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path class="fill" d="M18.9 2H22l-7.2 8.2L23 22h-6.6l-5.2-6.8L5.2 22H2l7.7-8.8L1.5 2h6.7l4.7 6.2L18.9 2zm-1.2 18h1.8L7.4 3.9H5.5L17.7 20z"/></symbol>
+    <symbol id="i-yt" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="4"/><path class="fill" d="M10 9.2l5 2.8-5 2.8z"/></symbol>
+    <!-- the three series: small emblems drawn for this launcher (a television, a sword, a flower), each on its own colour -->
+    <symbol id="e-tv" viewBox="0 0 56 56"><rect width="56" height="56" rx="12" fill="url(#g-tv)"/><rect x="9" y="15" width="38" height="26" rx="5" fill="#0a1740" stroke="#bcd3ff" stroke-width="2"/><path d="M21 12l7 4 7-4" fill="none" stroke="#bcd3ff" stroke-width="2" stroke-linecap="round"/><text x="28" y="33.5" text-anchor="middle" font-family="Georgia,serif" font-style="italic" font-size="12" fill="#ffffff">2006</text></symbol>
+    <symbol id="e-ubw" viewBox="0 0 56 56"><rect width="56" height="56" rx="12" fill="url(#g-ubw)"/><path d="M12 47l5-18 3 1zM44 47l-5-18-3 1z" fill="#f3b9a8" opacity=".75"/><path d="M28 7l3.4 7.4V36h-6.8V14.4z" fill="url(#g-blade)"/><path d="M19 36h18v3.4H19z" fill="#ffe0a3"/><path d="M26.2 39.4h3.6V49h-3.6z" fill="#ffe0a3"/><circle cx="28" cy="51" r="2.2" fill="#ffe0a3"/></symbol>
+    <symbol id="e-hf" viewBox="0 0 56 56"><rect width="56" height="56" rx="12" fill="url(#g-hf)"/><g transform="translate(28 28)" fill="#ffd6e8"><ellipse rx="5.2" ry="10" cy="-9"/><ellipse rx="5.2" ry="10" cy="-9" transform="rotate(72)"/><ellipse rx="5.2" ry="10" cy="-9" transform="rotate(144)"/><ellipse rx="5.2" ry="10" cy="-9" transform="rotate(216)"/><ellipse rx="5.2" ry="10" cy="-9" transform="rotate(288)"/><circle r="4.2" fill="#8c2d62"/></g></symbol>
+  </defs>
+</svg>
+<div id="backdrop" aria-hidden="true">
+  <img class="bg" data-art="img/bg.jpg" alt="">
+  <div class="shade1"></div><div class="shade2"></div>
+</div>
+<div id="stage">
+<div id="app">
+  <img class="ring a" data-art="img/magic.png" alt="">
+  <img class="ring b" data-art="img/magic.png" alt="">
+  <div id="motes" aria-hidden="true"></div>
+
+  <div id="logo" aria-hidden="true">
+    <img class="l-magic" data-art="img/magic.png" alt="">
+    <img class="l-glow" data-art="img/glow.png" alt="">
+    <img class="l-slash" data-art="img/slash.png" alt="">
+    <img class="l-crest" data-art="img/crest.png" alt="">
+    <img class="l-word" data-art="img/word.png" alt="Fate/stay night">
+    <img class="l-kana" data-art="img/kana.png" alt="">
+    <!-- the plain look (no permission for the artwork): a title set in type and two rings, all drawn by the launcher itself -->
+    <div class="l-plain"><i class="pr1"></i><i class="pr2"></i><i class="pd"></i><b>Fate<span>/</span>stay night</b><em>Patch în limba română</em></div>
+  </div>
+
+  <div class="drag pywebview-drag-region"></div>
+  <div class="brand"><i></i><span>Patch în română · v<span id="ver">0.8</span></span></div>
+  <div id="now" aria-live="polite"></div>
+  <div id="locale" hidden></div>
+  <div class="ctl">
+    <button id="btn-intro" type="button" aria-label="Revezi introducerea" title="Introducere"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg></button>
+    <button id="btn-settings" type="button" aria-label="Setări" title="Setări" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M18.5 5.5l-1.9 1.9M7.4 16.6l-1.9 1.9"/></svg></button>
+    <button id="btn-mute" type="button" aria-label="Muzică pornită / oprită" title="Muzică">
+      <svg class="on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 010 7"/></svg>
+      <svg class="off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>
+    </button>
+    <button id="btn-min" type="button" aria-label="Minimizează" title="Minimizează"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+    <button id="btn-close" class="close" type="button" aria-label="Închide" title="Închide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+
+  <aside id="notes" class="panel" aria-label="Patch notes">
+    <h2>Patch notes</h2>
+    <div id="notes-body" tabindex="0"></div>
+  </aside>
+
+  <aside id="side" class="panel" aria-label="Folderul jocului și ce se instalează">
+    <div>
+      <h2>Folderul jocului</h2>
+      <div class="pathrow">
+        <input id="path" type="text" spellcheck="false" autocomplete="off" placeholder="C:\…\Fate／stay night" aria-label="Calea folderului jocului">
+        <button id="browse" type="button">Browse…</button>
+      </div>
+      <div id="fstatus" aria-live="polite"></div>
+    </div>
+    <div>
+      <h2>Ce instalez</h2>
+      <div id="comps"></div>
+    </div>
+    <div id="optrows">
+      <label class="optrow" title="După ce apeși Play, launcherul se închide singur și lasă toată memoria jocului.">
+        <input id="opt-close" type="checkbox" checked>
+        <span>Închide launcherul la Play</span>
+      </label>
+      <label class="optrow" title="Logo, avertismentul de proiect de fani și, dacă există, un scurt filmuleț (dacă sunt mai multe, la fiecare pornire se alege unul la întâmplare).">
+        <input id="opt-intro" type="checkbox" checked>
+        <span>Arată introducerea la pornire</span>
+      </label>
+    </div>
+  </aside>
+
+  <div id="choices">
+    <button id="btn-install" class="choice main" type="button" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l12 8-12 8z"/></svg>Instalează selecția</button>
+    <button id="btn-uninstall" class="choice" type="button" disabled><span class="sp"></span>Dezinstalează selecția</button>
+    <button id="btn-play" class="choice" type="button" disabled><span class="sp"></span>Play Fate/stay night</button>
+  </div>
+
+  <!-- two drawers that slide up when hovered (or focused): TYPE-MOON on the web and the anime series / films. Filled by app.js from the links the back end lists. -->
+  <div id="dock">
+    <div class="drawer" id="dr-social" data-group="social">
+      <div class="dr-box" role="group" aria-label="TYPE-MOON pe internet"><div class="dr-h">TYPE-MOON pe internet</div><div class="dr-list"></div></div>
+      <button class="dr-tab" type="button" aria-expanded="false" aria-haspopup="true"><span class="dr-mini"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-globe"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-x"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-yt"/></svg></span><span class="dr-name">TYPE-MOON</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+    </div>
+    <div class="drawer" id="dr-anime" data-group="anime">
+      <div class="dr-box" role="group" aria-label="Seriile și filmele"><div class="dr-h">Seriile și filmele</div><div class="dr-list"></div></div>
+      <button class="dr-tab" type="button" aria-expanded="false" aria-haspopup="true"><span class="dr-mini"><svg viewBox="0 0 56 56" aria-hidden="true"><use href="#e-tv"/></svg><svg viewBox="0 0 56 56" aria-hidden="true"><use href="#e-ubw"/></svg><svg viewBox="0 0 56 56" aria-hidden="true"><use href="#e-hf"/></svg></span><span class="dr-name">Anime și filme</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button>
+    </div>
+  </div>
+
+  <div id="rights">Fate/stay night © TYPE-MOON, toate drepturile rezervate · Patch și launcher © AAMA Labs, dezvoltator independent · Proiect neoficial, fără material din joc</div>
+
+  <div id="logpanel" role="log" aria-label="Jurnal"></div>
+  <div id="msgbox">
+    <div id="track"><div id="fill"></div></div>
+    <div id="speaker">Instalator</div>
+    <div id="msg" aria-live="polite"></div>
+    <div class="msgbtns"><button id="fix" type="button" hidden>Închide jocul blocat</button><button id="locbtn" type="button" hidden>Setează limba japoneză</button><button id="dlcancel" type="button" hidden>Oprește descărcarea</button></div>
+    <button id="logrow" type="button" aria-expanded="false" aria-controls="logpanel" title="Arată tot jurnalul">
+      <span id="logline">Pregătit.</span>
+      <span class="r"><span id="pct"></span><span>Jurnal ▴</span></span>
+    </button>
+    <svg id="next" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16L12 19z"/></svg>
+  </div>
+</div>
+</div>
+
+<!-- start-up intro: logo, fan-project notice, then the person's own video (the ones packed from assets/intro, or intro.mp4 / intro2.mkv ... next to the program for a quick try; one of them at random). Covers the whole window. -->
+<div id="intro" data-phase="logo" role="dialog" aria-modal="true" aria-label="Introducere">
+  <canvas id="in-bg" aria-hidden="true"></canvas>
+  <video id="in-video" playsinline preload="auto"></video>
+  <div id="in-wrap">
+    <div id="in-logo" aria-hidden="true">
+      <div class="lg-glow"></div>
+      <div class="lg-ringw"><img class="lg-ring" data-art="img/magic.png" alt=""></div>
+      <div class="lg-wave"><i></i><i></i><i></i></div>
+      <div id="in-logo-box"><div id="in-logo-stack"><img id="in-logo-img" class="lg-p" alt="" hidden><div id="in-logo-shine"></div></div></div>
+      <div class="lg-mark"><i></i></div>
+      <div class="lg-title">Patch în română</div>
+      <div class="lg-sub">AAMA Labs · Fate/stay night · proiect independent</div>
+    </div>
+    <section id="in-notice" aria-labelledby="in-notice-h">
+      <h2 id="in-notice-h">Termeni de utilizare · proiect independent de fani</h2>
+      <p>Acest patch este un proiect neoficial, realizat de <b>AAMA Labs</b>, dezvoltator independent, în scop educativ și fără profit. Nu este realizat, aprobat sau susținut de TYPE-MOON și nu are nicio legătură oficială cu aceștia.</p>
+      <p><b>Toate drepturile asupra Fate/stay night</b> (jocul, personajele, textul, imaginile, muzica) <b>sunt rezervate TYPE-MOON</b>, dezvoltatorii originali. Programul și patch-ul <b>nu conțin nimic din joc</b> (fișiere, text original, imagini sau muzică): ai nevoie de propria ta copie, iar patch-ul se construiește pe calculatorul tău din fișierele ei. Programul și traducerea în română: © AAMA Labs.</p>
+      <p class="cv"><b>Clipuri promoționale (CV și PV), muzică și grafică.</b> Clipurile pe care launcherul le poate reda la pornire, melodia de fundal și imaginile cu logo-ul și fundalul jocului sunt materiale protejate, ale TYPE-MOON, Aniplex, ufotable, Yuki Kajiura și ale altor titulari. Sunt folosite exclusiv ca material promoțional, pentru a promova jocul și seria anime, și în niciun alt scop. Ele nu fac parte din program: se descarcă doar dacă le permiți, printr-o singură alegere pentru toate. Fără permisiune, launcherul are un aspect simplu, propriu, și nu redă muzică. Le poți șterge oricând din Setări.</p>
+      <p>Fișierele originale ale jocului nu sunt suprascrise, dar folosești patch-ul pe propria ta răspundere. AAMA Labs nu își asumă nicio răspundere pentru eventualele daune aduse jocului, fișierelor sau calculatorului tău.</p>
+      <p class="en">Unofficial project by AAMA Labs, an independent developer, not affiliated with or endorsed by TYPE-MOON. All rights to Fate/stay night belong to TYPE-MOON, the original developers. This program and the patch contain no game material (no files, original text, images or music); you need your own copy, and the patch is built on your computer from it. The optional promotional clips (CVs and PVs), music and artwork belong to their respective owners, are not part of the program, are downloaded only if you allow it, and are used solely as promotional material to promote the game and the anime series. Without your permission the launcher uses a plain look of its own and plays no music. Use at your own risk.</p>
+      <div class="in-actions"><button id="in-ok" type="button">Confirm · Continuă</button><button id="in-reject" type="button" class="alt">Refuz · Închide launcherul</button><span class="in-hint">Enter = Confirm</span></div>
+      <div id="in-auto" hidden><i></i></div>
+    </section>
+    <section id="in-media" aria-labelledby="in-media-h">
+      <h2 id="in-media-h">Clipuri, muzică și grafică (opțional)</h2>
+      <p>Launcherul poate reda la pornire clipuri promoționale (PV și CV) ale jocului și ale seriilor anime Fate, poate reda o melodie de fundal și poate afișa logo-ul și fundalul jocului. Sunt materiale <b>protejate de drepturi de autor</b>, care aparțin TYPE-MOON, Aniplex, ufotable, Yuki Kajiura și celorlalți titulari, și <b>nu fac parte din program</b>.</p>
+      <p>Dacă le permiți, le descarc pe calculatorul tău, în folderul programului, și le folosesc. Dacă nu le permiți, nu se descarcă nimic, nu apare niciun clip, nu se aude muzică și launcherul are un aspect simplu, propriu. Poți schimba alegerea oricând din Setări (rotița din colț).</p>
+      <dl id="md-facts" class="facts" aria-live="polite"></dl>
+      <p id="md-warn" aria-live="polite"></p>
+      <div class="in-actions"><button id="md-allow" type="button">Permit și descarc</button><button id="md-deny" type="button" class="alt">Nu permit</button></div>
+    </section>
+  </div>
+  <button id="in-skip" type="button" hidden><span class="sk-t">Sari peste</span><kbd>Esc</kbd><span class="sk-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6l6.5 6L5 18M12.5 6L19 12l-6.5 6"/></svg></span></button>
+  <div id="in-sound" hidden>Sunetul e oprit. Apasă oriunde ca să-l pornești.</div>
+  <div id="in-bar" hidden><i></i></div>
+</div>
+<!-- settings: the promotional clips (allow / download / delete), music volume, language -->
+<div id="settings" hidden role="dialog" aria-modal="true" aria-labelledby="st-h">
+  <div id="st-scrim"></div>
+  <div id="st-wrap">
+  <div class="st-card">
+    <header><h2 id="st-h">Setări</h2><button id="st-x" type="button" aria-label="Închide setările" title="Închide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+    <div class="st-body">
+      <section class="st-sec">
+        <h3>Clipuri, muzică și grafică (materiale protejate)</h3>
+        <label class="st-switch"><input id="st-media-on" type="checkbox"><span class="sw" aria-hidden="true"></span><span>Permit clipurile, muzica și grafica protejate de drepturi de autor</span></label>
+        <p class="st-note" id="st-media-info" aria-live="polite"></p>
+        <div class="st-bar" id="st-bar" hidden><i></i></div>
+        <div class="st-btns"><button id="st-dl" type="button">Descarcă fișierele</button><button id="st-cancel" type="button" hidden>Oprește descărcarea</button><button id="st-rm" type="button">Șterge fișierele</button></div>
+        <p class="st-small">Aceste materiale sunt folosite exclusiv ca material promoțional, pentru a promova jocul și seria anime, nu pentru alt conținut. Fără permisiune, launcherul nu le descarcă, nu le arată și nu redă muzică.</p>
+      </section>
+      <section class="st-sec">
+        <h3>Volumul muzicii</h3>
+        <div class="st-row"><input id="st-vol" type="range" min="0" max="100" step="1" value="100" aria-label="Volumul muzicii"><output id="st-vol-v" for="st-vol">100%</output></div>
+      </section>
+      <section class="st-sec">
+        <h3>Limba launcherului</h3>
+        <div class="st-row"><select id="st-lang" aria-label="Limba launcherului"></select><span class="st-soon">Alte limbi: în curând</span></div>
+      </section>
+      <p class="st-rights">Fate/stay night, personajele, textul, imaginile, muzica și clipurile aparțin TYPE-MOON; toate drepturile sunt rezervate TYPE-MOON, dezvoltatorii originali. Acest patch și launcherul sunt un proiect neoficial al AAMA Labs, dezvoltator independent, fără material din joc.</p>
+    </div>
+    <footer><button id="st-done" type="button">Gata</button></footer>
+  </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

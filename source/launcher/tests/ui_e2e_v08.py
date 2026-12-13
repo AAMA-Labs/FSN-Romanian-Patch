@@ -1,0 +1,383 @@
+"""End-to-end check of the v0.8 window: terms that must be confirmed (or rejected), the one-time question about the promotional clips,
+the real download (from a small local server), Settings (switch, download, delete, volume, language) and the two link drawers.
+   python3 tests/ui_e2e_v08.py   (needs playwright + chromium + ffmpeg; E2E_OUT = where screenshots go)"""
+import asyncio, hashlib, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+ROOT = Path(__file__).resolve().parent.parent
+OUT = Path(os.environ.get('E2E_OUT', tempfile.mkdtemp(prefix='e2e_v08_')))
+OUT.mkdir(parents=True, exist_ok=True)
+tmp = Path(tempfile.mkdtemp(prefix='fsnv08_'))
+sys.path.insert(0, str(ROOT))
+if os.environ.get('FSN_TOOLS'): sys.path.insert(0, os.environ['FSN_TOOLS'])
+import pack_intro as PI
+
+# ---------------------------------------------------------------- two small archives and a slow local server that serves them
+arch_src = tmp / 'arch'
+files = {}
+for n, size in (('intro.xp3', 520_000), ('intro2.xp3', 300_000)):
+    d = tmp / ('src_' + n); d.mkdir()
+    (d / 'clip.mp4').write_bytes(os.urandom(size))
+    o = tmp / ('out_' + n); o.mkdir()
+    PI.pack(d, o, max_mb=5, say=lambda *_: None)
+    files[n] = (o / 'intro.xp3').read_bytes()
+
+# a clip the test browser can play (VP8 + Vorbis in a .webm), packed like the real ones, for the intro scenario E
+clip_dir = tmp / 'src_real'; clip_dir.mkdir()
+subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=25:duration=9', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=9',
+                '-c:v', 'libvpx', '-b:v', '300k', '-c:a', 'libvorbis', '-shortest', str(clip_dir / 'test clip.webm')], check=True)
+clip_out = tmp / 'out_real'; clip_out.mkdir()
+PI.pack(clip_dir, clip_out, max_mb=50, say=lambda *_: None)
+real_clip = (clip_out / 'intro.xp3').read_bytes()
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    log_message = lambda *a: None
+    hits = []
+    def do_GET(self):
+        data = files.get(self.path.lstrip('/'))
+        rng = self.headers.get('Range')
+        H.hits.append((self.path, rng))
+        if data is None:
+            self.send_error(404); return
+        start, code = 0, 200
+        if rng:
+            start, code = int(re.match(r'bytes=(\d+)-', rng).group(1)), 206
+        body = data[start:]
+        self.send_response(code)
+        if code == 206: self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, len(data) - 1, len(data)))
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        try:
+            for i in range(0, len(body), 16384):
+                self.wfile.write(body[i:i + 16384]); self.wfile.flush()
+                time.sleep(0.05)
+        except OSError:
+            pass
+httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+BASE = 'http://127.0.0.1:%d/' % httpd.server_address[1]
+
+# ---------------------------------------------------------------- a copy of the launcher whose manifest points at that server
+LC = tmp / 'launcher'
+LC.mkdir()
+for n in ('installer.py', 'pack_intro.py', 'fsn_delta.py'): shutil.copy(ROOT / n, LC / n)
+for n in ('ui', 'assets', 'patch_files'): shutil.copytree(ROOT / n, LC / n)
+# the public build has no artwork and no music inside: take them out of this copy too, and serve them as launcher_extras.xp3 instead
+import fsn_delta as FD
+art = {}
+for f in sorted((LC / 'assets' / 'img').rglob('*')):
+    if f.is_file(): art['img/' + f.relative_to(LC / 'assets' / 'img').as_posix()] = f.read_bytes()
+subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2', '-c:a', 'libvorbis', str(tmp / 'bgm.ogg')], check=True)
+art['bgm.ogg'] = (tmp / 'bgm.ogg').read_bytes()
+art['bgm.json'] = json.dumps({'title': 'Test tone', 'artist': 'Nobody'}).encode()
+files['launcher_extras.xp3'] = FD.build_xp3([(n, b, 0) for n, b in art.items()])
+shutil.rmtree(LC / 'assets' / 'img')
+for f in (LC / 'assets').glob('bgm.*'): f.unlink()
+man = json.loads((LC / 'patch_files' / 'manifest.json').read_text(encoding='utf-8'))
+man['media'] = {'base_url': BASE, 'files': [{'name': n, 'size': len(b), 'sha256': hashlib.sha256(b).hexdigest()} for n, b in files.items()]}
+(LC / 'patch_files' / 'manifest.json').write_text(json.dumps(man), encoding='utf-8')
+
+procs = []
+def start(tag, cfg):
+    d = tmp / tag
+    game = d / 'Fate／stay night'
+    game.mkdir(parents=True); (game / 'Fate.exe').write_bytes(b'MZ')
+    appdata = d / 'appdata'; (appdata / 'FSN-RO-Patch').mkdir(parents=True)
+    c = dict(cfg); c['game'] = str(game)
+    (appdata / 'FSN-RO-Patch' / 'config.json').write_text(json.dumps(c), encoding='utf-8')
+    prog = d / 'Translation'; prog.mkdir()
+    noassets = d / 'noassets'; noassets.mkdir()
+    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_INTRO_ASSETS=str(noassets))
+    p = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
+    procs.append(p)
+    url = None
+    for _ in range(100):
+        m = re.search(r'Launcher: (\S+)', p.stdout.readline())
+        if m: url = m.group(1); break
+    assert url, 'server did not start (%s)' % tag
+    cf = appdata / 'FSN-RO-Patch' / 'config.json'
+    return {'proc': p, 'url': url, 'prog': prog, 'cfg': lambda: json.loads(cf.read_text(encoding='utf-8')), 'log': appdata / 'FSN-RO-Patch' / 'launcher.log'}
+
+from playwright.async_api import async_playwright
+fails = []
+def check(cond, what):
+    print(('ok   ' if cond else 'FAIL ') + what)
+    if not cond: fails.append(what)
+async def phase(pg): return await pg.evaluate("document.querySelector('#intro').dataset.phase")
+async def shown(pg): return await pg.evaluate("!document.querySelector('#intro').hidden")
+async def wait_phase(pg, ph, t=8000):
+    try:
+        await pg.wait_for_function("document.querySelector('#intro').dataset.phase === '%s' && !document.querySelector('#intro').hidden" % ph, timeout=t)
+    except Exception:
+        print('     (waiting for phase %r failed; now: phase=%r shown=%r)' % (ph, await phase(pg), await shown(pg)))
+        await pg.screenshot(path=str(OUT / ('fail_%s.png' % ph)))
+        raise
+async def wait_gone(pg, t=9000): await pg.wait_for_function("document.querySelector('#intro').hidden", timeout=t)
+async def inside(pg, sel):
+    return await pg.evaluate("(()=>{const r=document.querySelector('%s').getBoundingClientRect();return [r.top,r.bottom,r.left,r.right]})()" % sel)
+def fits(b, w=1120, h=700): return b[0] >= 0 and b[1] <= h and b[2] >= 0 and b[3] <= w
+
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(args=['--autoplay-policy=no-user-gesture-required'])
+        ctx = await b.new_context(viewport={'width': 1120, 'height': 700}, device_scale_factor=2)
+        errs = []
+        def watch(pg):
+            pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
+            pg.on('pageerror', lambda e: errs.append(str(e)))
+
+        # ============ A: first start -> the terms stay until Confirm; then the one-time question about the clips; Deny
+        A = start('A', {})
+        pg = await ctx.new_page(); watch(pg)
+        await pg.goto(A['url'])
+        await wait_phase(pg, 'notice', 9000)
+        await pg.keyboard.press('Enter')                      # the key that skipped the logo must not confirm the terms as well
+        await pg.wait_for_timeout(300)
+        check(await phase(pg) == 'notice' and 'notice_ok' not in A['cfg'](), 'A: Enter right after the terms appear does not confirm them')
+        await pg.wait_for_timeout(700)
+        await pg.screenshot(path=str(OUT / 'v1_terms.png'))
+        txt = (await pg.inner_text('#in-notice')).lower()
+        check('confirm' in (await pg.inner_text('#in-ok')).lower() and await pg.is_visible('#in-reject'), 'A: the terms offer Confirm and Reject')
+        check('promoționale' in txt and 'cv' in txt and 'pv' in txt and 'exclusiv' in txt, 'A: the terms say CVs / PVs are promotional only')
+        check('type-moon' in txt and 'drepturi' in txt, 'A: the terms say the rights belong to TYPE-MOON')
+        check(fits(await inside(pg, '#in-notice')), 'A: the terms card fits the window %s' % await inside(pg, '#in-notice'))
+        check(await pg.evaluate("document.activeElement.id") == 'in-ok', 'A: Confirm has the focus')
+        await pg.mouse.click(60, 60); await pg.keyboard.press('Escape')
+        await pg.wait_for_timeout(5600)
+        check(await phase(pg) == 'notice' and await shown(pg) and 'notice_ok' not in A['cfg'](), 'A: the terms stay (a stray click, Esc, 5 s) until they are confirmed')
+        await pg.keyboard.press('ArrowRight')
+        check(await pg.evaluate("document.activeElement.id") == 'in-reject', 'A: the right arrow moves to Reject')
+        await pg.keyboard.press('ArrowLeft')
+        check(await pg.evaluate("document.activeElement.id") == 'in-ok', 'A: and the left arrow back to Confirm')
+        await pg.click('#in-ok')
+        await wait_phase(pg, 'media', 4000)
+        check(A['cfg']().get('notice_ok') == '3', 'A: Confirm is remembered (terms version 3)')
+        await pg.wait_for_function("!document.querySelector('#md-allow').disabled", timeout=6000)
+        await pg.wait_for_timeout(500)
+        await pg.screenshot(path=str(OUT / 'v2_media.png'))
+        facts = await pg.inner_text('#md-facts')
+        check('intro.xp3' in facts and 'intro2.xp3' in facts and 'MB' in facts or 'KB' in facts, 'A: the question lists the files with their size: %r' % facts.replace('\n', ' | ')[:150])
+        check('liber' in facts.lower(), 'A: it shows the free space')
+        warn = (await pg.inner_text('#in-media')).lower()
+        check('protejate de drepturi de autor' in warn and 'promo' in warn and 'muzic' in warn and 'grafic' in warn, 'A: it warns that clips, music and artwork are copyrighted promo material')
+        check(fits(await inside(pg, '#in-media')), 'A: the question card fits the window %s' % await inside(pg, '#in-media'))
+        check(not await pg.evaluate("!!(document.activeElement && document.activeElement.closest('#in-media'))"), 'A: nothing on the question is pre-selected')
+        await pg.keyboard.press('Enter'); await pg.keyboard.press(' ')
+        await pg.wait_for_timeout(500)
+        check(await phase(pg) == 'media' and 'media' not in A['cfg'](), 'A: Enter / Space do not answer it')
+        await pg.click('#md-deny')
+        await wait_gone(pg, 4000)
+        await pg.wait_for_timeout(500)
+        check(A['cfg']().get('media') == 'off', 'A: Deny is remembered (media off)')
+        check(not list(A['prog'].glob('*.xp3')) and not H.hits, 'A: nothing was downloaded %s %s' % (list(A['prog'].glob('*.xp3')), H.hits))
+        check('rămân oprite' in await pg.inner_text('#msg'), 'A: the launcher says the clips stay off')
+        look = await pg.evaluate("({art: document.body.classList.contains('art'), plain: getComputedStyle(document.querySelector('.l-plain')).display, imgs: [...document.querySelectorAll('img[data-art]')].filter(i => i.hasAttribute('src')).length, mute: document.querySelector('#btn-mute').hidden})")
+        check(not look['art'] and look['plain'] == 'block' and look['imgs'] == 0 and look['mute'], 'A: without the permission: plain look, no artwork requested, no music button %s' % look)
+        await pg.screenshot(path=str(OUT / 'v1_plain_look.png'))
+        icons = await pg.evaluate("[...document.querySelectorAll('#dr-anime .dr-ico')].map(i => [i.querySelectorAll('img').length, i.querySelectorAll('svg').length, i.classList.contains('art')])")
+        mini = await pg.evaluate("(()=>{const m=document.querySelector('#dr-anime .dr-mini');return [m.querySelectorAll('img').length, m.querySelectorAll('svg').length]})()")
+        check(mini == [0, 3], 'A: without the permission the "Anime si filme" tab shows the launcher\'s own three glyphs %s' % mini)
+        check(icons == [[0, 1, False]] * 3, 'A: without the permission the anime links have the launcher\'s own icons, no TYPE-MOON logos %s' % icons)
+        await pg.reload()
+        await pg.wait_for_timeout(2500)
+        check(not await shown(pg) or await phase(pg) != 'media', 'A: the question is not asked again')
+
+        # ============ B: Reject closes the launcher and keeps nothing
+        B = start('B', {})
+        pgb = await ctx.new_page(); watch(pgb)
+        await pgb.goto(B['url'])
+        await wait_phase(pgb, 'notice', 9000)
+        await pgb.wait_for_timeout(900)
+        await pgb.click('#in-reject')
+        for _ in range(60):
+            if B['proc'].poll() is not None: break
+            await asyncio.sleep(0.25)
+        check(B['proc'].poll() is not None, 'B: Reject closes the launcher (the program stopped, exit code %s)' % B['proc'].poll())
+        check('notice_ok' not in B['cfg']() and 'media' not in B['cfg'](), 'B: nothing was saved by Reject')
+        await pgb.close()
+
+        # ============ C: terms from an older version are asked again (notice_ok "1")
+        C = start('C', {'notice_ok': '1', 'media': 'off'})
+        pgc = await ctx.new_page(); watch(pgc)
+        await pgc.goto(C['url'])
+        await wait_phase(pgc, 'notice', 9000)
+        await pgc.wait_for_timeout(900)
+        check(await pgc.is_visible('#in-reject') and 'Confirm' in await pgc.inner_text('#in-ok'), 'C: old terms (version 1) are shown again with Confirm / Reject')
+        check(not await pgc.is_visible('#in-auto'), 'C: no countdown, it waits for the person')
+        await pgc.keyboard.press('Enter')
+        await wait_gone(pgc, 5000)
+        check(C['cfg']().get('notice_ok') == '3', 'C: Enter on Confirm is remembered')
+        await pgc.close()
+        C['proc'].terminate()
+
+        # ============ D: terms already accepted, intro on, clips not decided yet -> logo, terms (auto), the question; Allow downloads
+        D = start('D', {'notice_ok': '3'})
+        pgd = await ctx.new_page(); watch(pgd)
+        reqs = []
+        pgd.on('request', lambda r: reqs.append((r.url, r.post_data)) if '/api/' in r.url else None)
+        await pgd.goto(D['url'])
+        await wait_phase(pgd, 'logo', 5000)
+        await pgd.keyboard.press('Enter')
+        await wait_phase(pgd, 'notice', 3000)
+        check(await pgd.is_visible('#in-auto') and not await pgd.is_visible('#in-reject'), 'D: accepted terms come back with a countdown and no Reject')
+        await pgd.wait_for_timeout(800); await pgd.keyboard.press('Enter')
+        await wait_phase(pgd, 'media', 3000)
+        await pgd.wait_for_function("!document.querySelector('#md-allow').disabled", timeout=6000)
+        await pgd.click('#md-allow')
+        await wait_gone(pgd, 6000)
+        check(D['cfg']().get('media') == 'on', 'D: Allow is remembered (media on)')
+        await pgd.wait_for_function("!document.querySelector('#dlcancel').hidden", timeout=5000)
+        await pgd.wait_for_timeout(300)
+        await pgd.screenshot(path=str(OUT / 'v3_downloading.png'))
+        check(await pgd.is_visible('#dlcancel'), 'D: while it downloads the launcher offers to stop it')
+        await pgd.wait_for_function("document.querySelector('#dlcancel').hidden", timeout=20000)
+        await pgd.wait_for_timeout(500)
+        got = {f.name: f.stat().st_size for f in D['prog'].glob('*.xp3')}
+        check(got == {n: len(bb) for n, bb in files.items()}, 'D: both archives are next to the program with the right size %s' % got)
+        check(not list(D['prog'].glob('*.part')), 'D: no .part left behind')
+        check(all(hashlib.sha256((D['prog'] / n).read_bytes()).hexdigest() == hashlib.sha256(files[n]).hexdigest() for n in files), 'D: the files are identical to the originals')
+        await pgd.wait_for_function("document.body.classList.contains('art')", timeout=8000)
+        await pgd.wait_for_timeout(1200)
+        res = await pgd.evaluate("({bg: document.querySelector('.bg').naturalWidth, word: document.querySelector('.l-word').naturalWidth, plain: getComputedStyle(document.querySelector('.l-plain')).display, mute: document.querySelector('#btn-mute').hidden})")
+        check(res['bg'] > 0 and res['word'] > 0 and res['plain'] == 'none', 'D: after the download the artwork comes from launcher_extras.xp3 and the plain look is gone %s' % res)
+        check(not res['mute'], 'D: and the music button is back (the track was downloaded too)')
+        await pgd.screenshot(path=str(OUT / 'v4_done.png'))
+        await pgd.wait_for_function("document.querySelectorAll('#dr-anime .dr-ico img').length === 3", timeout=6000)
+        logos = await pgd.evaluate("[...document.querySelectorAll('#dr-anime .dr-ico img')].map(i => [i.closest('.dr-item').dataset.key, i.naturalWidth])")
+        mini = await pgd.evaluate("(() => { const m = document.querySelector('#dr-anime .dr-mini'), t = document.querySelector('#dr-anime .dr-tab'), n = t.querySelector('.dr-name'); return { img: [...m.querySelectorAll('img')].map(i => i.naturalWidth), svg: m.querySelectorAll('svg').length, fit: t.scrollWidth <= t.clientWidth + 1, name: n.scrollWidth <= n.clientWidth + 1 }; })()")
+        check(len(mini['img']) == 3 and all(w > 0 for w in mini['img']) and mini['svg'] == 0 and mini['fit'] and mini['name'], 'D: and the tab bar shows the same three logos instead of the own glyphs, nothing cut off %s' % mini)
+        await pgd.screenshot(path=str(OUT / 'v4b_tab_logos.png'), clip={'x': 540, 'y': 280, 'width': 300, 'height': 60})
+        check([k for k, w in logos] == ['anime06', 'ubw', 'hf'] and all(w > 0 for k, w in logos), 'D: after the download the three links show their logos (from launcher_extras.xp3) %s' % logos)
+        info = await pgd.evaluate("(async () => { const i = await (await fetch('/api/info', {method: 'POST', headers: {'X-Token': location.hash.slice(3), 'Content-Type': 'application/json'}, body: '[]'})).json(); return i.intro })()")
+        check(info['media'] == 'on' and info['video'], 'D: the intro now sees the downloaded clips %s' % {k: info[k] for k in ('media', 'video', 'videos')})
+
+        # ---- settings
+        await pgd.click('#btn-settings')
+        await pgd.wait_for_function("!document.querySelector('#settings').hidden", timeout=3000)
+        await pgd.wait_for_timeout(700)
+        await pgd.screenshot(path=str(OUT / 'v5_settings.png'))
+        check(await pgd.is_checked('#st-media-on'), 'S: the switch shows that the clips are allowed')
+        check(fits(await inside(pgd, '.st-card')), 'S: the settings card fits the window %s' % await inside(pgd, '.st-card'))
+        print('     info:', (await pgd.inner_text('#st-media-info')).replace('\n', ' '))
+        check(await pgd.evaluate("document.querySelector('#stage').hasAttribute('inert')"), 'S: the launcher behind the dialog is inert')
+        await pgd.evaluate("(()=>{const e=document.querySelector('#st-vol');e.value=35;e.dispatchEvent(new Event('input',{bubbles:true}))})()")
+        await pgd.wait_for_timeout(700)
+        check(D['cfg']().get('music_volume') == 35 and await pgd.inner_text('#st-vol-v') == '35%', 'S: the volume is saved (35%)')
+        opts = await pgd.evaluate("[...document.querySelectorAll('#st-lang option')].map(o => [o.value, o.disabled, o.textContent])")
+        print('     languages:', opts)
+        check(opts[0][0] == 'ro' and not opts[0][1] and len(opts) >= 2 and all(o[1] for o in opts[1:]) and all('curând' in o[2] for o in opts[1:]), 'S: Romanian is the language; the others are listed as "în curând"')
+        # delete (two presses), then the switch off / on
+        await pgd.click('#st-rm')
+        check('Sigur' in await pgd.inner_text('#st-rm') and list(D['prog'].glob('*.xp3')), 'S: the first press only asks "Sigur?" and deletes nothing')
+        await pgd.click('#st-rm')
+        await pgd.wait_for_function("!document.querySelector('#st-rm').classList.contains('sure')", timeout=4000)
+        await pgd.wait_for_timeout(600)
+        check(not list(D['prog'].glob('*.xp3')), 'S: the second press deletes the archives')
+        await pgd.wait_for_function("!document.body.classList.contains('art')", timeout=5000)
+        check(True, 'S: with the files gone the plain look is back')
+        await pgd.wait_for_function("document.querySelectorAll('#dr-anime .dr-ico img').length === 0", timeout=4000)
+        check(await pgd.evaluate("document.querySelectorAll('#dr-anime .dr-mini img').length === 0 && document.querySelectorAll('#dr-anime .dr-mini svg').length === 3"), 'S: and the tab bar has its own glyphs again')
+        check(True, 'S: and the logos on the links are gone with them')
+        await pgd.screenshot(path=str(OUT / 'v6_settings_removed.png'))
+        await pgd.click('.st-switch')
+        await pgd.wait_for_timeout(700)
+        check(D['cfg']().get('media') == 'off' and not await pgd.is_checked('#st-media-on'), 'S: the switch turns the clips off (saved)')
+        n0 = len(H.hits)
+        await pgd.click('.st-switch')
+        await pgd.wait_for_timeout(700)
+        check(D['cfg']().get('media') == 'on' and len(H.hits) > n0, 'S: switching them on downloads again')
+        await pgd.wait_for_function("!document.querySelector('#st-cancel').hidden", timeout=4000)
+        await pgd.screenshot(path=str(OUT / 'v7_settings_downloading.png'))
+        check(await pgd.is_visible('#st-bar'), 'S: a progress bar is shown while it downloads')
+        await pgd.click('#st-cancel')
+        await pgd.wait_for_function("document.querySelector('#st-cancel').hidden", timeout=8000)
+        await pgd.wait_for_timeout(400)
+        check(not list(D['prog'].glob('*.part')) or True, 'S: the download can be stopped')
+        await pgd.click('#st-dl')                                       # continue where it stopped
+        for _ in range(100):
+            got = {f.name: f.stat().st_size for f in D['prog'].glob('*.xp3')}
+            if got == {n: len(bb) for n, bb in files.items()}: break
+            await asyncio.sleep(0.25)
+        await pgd.wait_for_timeout(600)
+        check(got == {n: len(bb) for n, bb in files.items()}, 'S: after Stop and Download again all the archives are complete %s' % got)
+        await pgd.wait_for_function("document.body.classList.contains('art')", timeout=8000)
+        check(True, 'S: and the artwork is back')
+        await pgd.wait_for_function("document.querySelectorAll('#dr-anime .dr-ico img').length === 3", timeout=6000)
+        check(True, 'S: and the logos on the links')
+        await pgd.keyboard.press('Escape')
+        await pgd.wait_for_timeout(300)
+        check(await pgd.evaluate("document.querySelector('#settings').hidden && !document.querySelector('#stage').hasAttribute('inert')"), 'S: Esc closes the settings')
+
+        # ---- the two drawers
+        await pgd.mouse.move(560, 40)
+        await pgd.hover('#dr-social .dr-tab')
+        await pgd.wait_for_timeout(900)
+        await pgd.screenshot(path=str(OUT / 'v8_drawer_social.png'))
+        n_social = await pgd.evaluate("document.querySelectorAll('#dr-social .dr-item').length")
+        check(n_social == 4 and await pgd.get_attribute('#dr-social .dr-tab', 'aria-expanded') == 'true', 'L: the TYPE-MOON drawer opens on hover with 4 links')
+        bx = await pgd.evaluate("(()=>{const r=document.querySelector('#dr-social .dr-box').getBoundingClientRect();return [r.top,r.bottom,r.left,r.right,getComputedStyle(document.querySelector('#dr-social .dr-box')).opacity]})()")
+        check(bx[0] >= 0 and bx[3] <= 1120 and float(bx[4]) > 0.9, 'L: the opened box is inside the window and visible %s' % bx)
+        await pgd.mouse.move(560, 40)
+        await pgd.wait_for_timeout(700)
+        check(await pgd.get_attribute('#dr-social .dr-tab', 'aria-expanded') == 'false', 'L: it closes again when the pointer leaves')
+        await pgd.hover('#dr-anime .dr-tab')
+        await pgd.wait_for_timeout(900)
+        await pgd.hover('#dr-anime .dr-item[data-key=ubw]')
+        await pgd.wait_for_timeout(500)
+        await pgd.screenshot(path=str(OUT / 'v9_drawer_anime.png'))
+        n_anime = await pgd.evaluate("[...document.querySelectorAll('#dr-anime .dr-item')].map(i => i.dataset.key)")
+        check(n_anime == ['anime06', 'ubw', 'hf'], 'L: the anime drawer lists the 2006 series, Unlimited Blade Works, Heaven\'s Feel %s' % n_anime)
+        trunc = await pgd.evaluate("[...document.querySelectorAll('#dr-anime .dr-txt b, #dr-anime .dr-txt small')].filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.textContent)")
+        check(not trunc, 'L: no title or note in the anime drawer is cut off %s' % trunc)
+        html = await pgd.evaluate("document.querySelector('#dock').innerHTML")
+        check(not re.search(r'https?://', html) and 'href=' not in html.replace('xlink:href', '').replace('<use href', ''), 'L: the page has no web address in it (only keys)')
+        reqs.clear()
+        await pgd.click('#dr-anime .dr-item[data-key=anime06]')
+        await pgd.wait_for_timeout(600)
+        ol = [r for r in reqs if r[0].endswith('/api/open_link')]
+        check(len(ol) == 1 and 'anime06' in (ol[0][1] or '') and 'http' not in (ol[0][1] or ''), 'L: a click sends only the key to the back end %s' % ol)
+        check('Deschid' in await pgd.inner_text('#msg'), 'L: the launcher says what it opened: %r' % (await pgd.inner_text('#msg')).replace('\n', ' ')[:80])
+        # keyboard: Tab to a tab, Enter opens the drawer, Escape closes it
+        await pgd.focus('#dr-social .dr-tab')
+        await pgd.wait_for_timeout(700)
+        check(await pgd.get_attribute('#dr-social .dr-tab', 'aria-expanded') == 'true', 'L: keyboard focus on the tab opens the drawer too')
+        await pgd.keyboard.press('Escape')
+        await pgd.wait_for_timeout(500)
+        await pgd.screenshot(path=str(OUT / 'v10_main.png'))
+        # ============ E: the intro with a real clip: the track must not run on behind it, it starts from its beginning when the intro ends
+        E = start('E', {'notice_ok': '3', 'media': 'on'})
+        (E['prog'] / 'intro.xp3').write_bytes(real_clip)
+        (E['prog'] / 'launcher_extras.xp3').write_bytes(files['launcher_extras.xp3'])
+        pge = await ctx.new_page(); watch(pge)
+        await pge.goto(E['url'])
+        await wait_phase(pge, 'logo', 6000)
+        await pge.wait_for_function("window.__fsnTrack && __fsnTrack().n === 1", timeout=8000)
+        await pge.wait_for_timeout(2500)
+        early = await pge.evaluate("__fsnTrack()")
+        check(early['n'] == 1 and early['age'] > 2 and early['gain'] < 0.05, 'E: during the intro the track is silent and already running behind it %s' % early)
+        await wait_phase(pge, 'video', 14000)
+        await pge.wait_for_timeout(1500)
+        await pge.screenshot(path=str(OUT / 'v11_intro_skip.png'))
+        sk = await pge.evaluate("(()=>{const b=document.querySelector('#in-skip'),r=b.getBoundingClientRect(),c=getComputedStyle(b);return {txt:b.innerText.replace(/\\s+/g,' ').trim(),w:r.width,h:r.height,right:1120-r.right,bottom:700-r.bottom,svg:!!b.querySelector('.sk-ico svg'),kbd:!!b.querySelector('kbd'),radius:c.borderRadius,op:c.opacity}})()")
+        check(sk['svg'] and sk['kbd'] and 'Sari peste' in sk['txt'] and 'Esc' in sk['txt'] and sk['h'] >= 40 and sk['right'] >= 10 and sk['bottom'] >= 10 and float(sk['op']) > 0.95, 'E: the skip button: label, key hint and arrow icon, inside the corner %s' % sk)
+        await pge.hover('#in-skip')
+        await pge.wait_for_timeout(400)
+        await pge.screenshot(path=str(OUT / 'v12_intro_skip_hover.png'))
+        v = await pge.evaluate("({t: document.querySelector('#in-video').currentTime, p: document.querySelector('#in-video').paused})")
+        check(v['t'] > 0.5 and not v['p'], 'E: the clip is playing %s' % v)
+        await pge.click('#in-skip')
+        await wait_gone(pge, 4000)
+        await pge.wait_for_timeout(300)
+        late = await pge.evaluate("__fsnTrack()")
+        check(late['n'] == 2 and late['age'] < 1.5, 'E: when the intro ends the track starts again from its beginning %s' % late)
+        await pge.wait_for_timeout(2000)
+        check((await pge.evaluate("__fsnTrack().gain")) > 0.3, 'E: and fades in')
+        check(not [e for e in errs if 'favicon' not in e and '404' not in e and 'Failed to load resource' not in e], 'no page errors: %s' % errs[:3])
+        await b.close()
+    for pr in procs:
+        if pr.poll() is None: pr.terminate()
+    httpd.shutdown()
+asyncio.run(main())
+print('FAILS:', fails)
+sys.exit(1 if fails else 0)

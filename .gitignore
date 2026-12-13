@@ -1,0 +1,34 @@
+# Made again by build.bat
+.build_venv/
+.build_*/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+*.part
+Thumbs.db
+desktop.ini
+
+# The program is attached to a GitHub Release, not committed
+*.exe
+/patch/
+
+# Safety net: nothing that belongs to the game or to other people may ever be committed
+*.xp3
+*.tlg
+*.ks
+*.ogg
+*.mp3
+*.m4a
+*.wav
+*.mp4
+*.mkv
+*.webm
+*.mov
+Fate.exe
+source/launcher/assets/img/
+source/launcher/assets/bgm.*
+source/launcher/assets/icon_fate.ico
+source/launcher/assets/intro/*
+!source/launcher/assets/intro/PUT_VIDEOS_HERE.txt

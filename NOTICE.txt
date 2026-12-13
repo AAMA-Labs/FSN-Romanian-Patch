@@ -1,0 +1,27 @@
+NOTICE
+======
+Fate/stay night, its story, characters, pictures, music, videos and name are (c) TYPE-MOON and the other
+rights holders (including Aniplex, ufotable and Yuki Kajiura for the anime and the music). All rights reserved
+by them.
+
+This project (AAMA Labs, independent developer) is an UNOFFICIAL fan project made for study. It is not
+affiliated with, authorised or endorsed by TYPE-MOON or any other rights holder.
+
+What this repository / program contains:
+  - source code of the launcher and its tools (MIT licence, see LICENSE.txt),
+  - difference files (patch*.fsd): Romanian text written for this project and a few pictures drawn for it,
+    stored as differences to the player's own game files. They contain no game file and no game picture,
+    sound or video, and they only work next to a legitimate copy of the game,
+  - the AAMA Labs logo and the program icon (c) AAMA Labs,
+  - two typefaces with their own licences: Fira Sans (SIL Open Font License 1.1, Mozilla Foundation and
+    Telefonica S.A.) and TeX Gyre Bonum (GUST Font License). The licence texts are in
+    source\launcher\assets\fonts.
+
+What it does NOT contain: any file of the game, its scripts, pictures, music or videos, any artwork, music or
+clip of TYPE-MOON. Those are offered by the launcher only as an optional download that the user must allow,
+from a separate Release, solely as promotional material to promote the game and the anime series. Their
+rights belong to their owners; whoever hosts them is responsible for them.
+
+The Romanian text is a translation of the game's Japanese text. It was made without the involvement of
+TYPE-MOON and is distributed only as difference data for owners of the game. If a rights holder asks for
+anything to be changed or removed, please open an issue in the repository: it will be handled promptly.
