@@ -1,7 +1,7 @@
 """Tests of the v0.8 features of installer.py: the promotional clips (allow / download / remove), the terms version, the link table,
 volume and language. The download is tried against a small local HTTP server.
     FSN_TOOLS=<folder with fsn_pack.py> python -m unittest tests.test_media"""
-import hashlib, http.server, json, os, re, shutil, sys, tempfile, threading, time, unittest
+import hashlib, http.server, json, os, re, shutil, ssl, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,7 +18,7 @@ class Srv:
     """A tiny download server. mode: range (normal), norange (ignores Range: sends all), cut (the first request breaks off half way),
     slow (small pieces with pauses), 404."""
 
-    def __init__(self, files):
+    def __init__(self, files, tls=None):
         self.files, self.mode, self.log, self.cut_once = files, 'range', [], True
         outer = self
 
@@ -63,8 +63,14 @@ class Srv:
 
         self.httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
         self.httpd.daemon_threads = True
+        scheme = 'http'
+        if tls:                                                  # tls = (certificate file, key file): an https server
+            sc = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            sc.load_cert_chain(*tls)
+            self.httpd.socket = sc.wrap_socket(self.httpd.socket, server_side=True)
+            scheme = 'https'
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.base = 'http://127.0.0.1:%d' % self.httpd.server_address[1]
+        self.base = '%s://127.0.0.1:%d' % (scheme, self.httpd.server_address[1])
 
     def stop(self):
         self.httpd.shutdown()
@@ -81,6 +87,24 @@ def real_archives(d):
         (src / n).write_bytes(os.urandom(120_000 + i * 9000))
     PI.pack(src, out, max_mb=0.2, say=lambda *_: None)        # 0.2 MB per archive: intro.xp3, intro2.xp3, intro3.xp3 (one video each)
     return {p.name: p.read_bytes() for p in sorted(out.glob('intro*.xp3'))}
+
+
+def make_test_ca(d):
+    """A test certificate authority and a certificate for 127.0.0.1 signed by it (needs the openssl program): (ca.pem, srv.pem, srv.key) or None."""
+    if not shutil.which('openssl'):
+        return None
+    d.mkdir(parents=True, exist_ok=True)
+    def run(*a):
+        subprocess.run(['openssl'] + list(a), cwd=str(d), check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        run('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '2', '-subj', '/CN=Test CA',
+            '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
+        run('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'srv.key', '-out', 'srv.csr', '-subj', '/CN=127.0.0.1')
+        (d / 'ext.cnf').write_text('subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n')
+        run('x509', '-req', '-in', 'srv.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'srv.pem', '-days', '2', '-extfile', 'ext.cnf')
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return d / 'ca.pem', d / 'srv.pem', d / 'srv.key'
 
 
 class MediaTests(unittest.TestCase):
@@ -264,12 +288,78 @@ class MediaTests(unittest.TestCase):
         ev = self.wait_done()
         self.assertFalse(ev['ok'])
         self.assertIn('404', ev['error']); self.assertIn(self.names[0], ev['error'])
+        self.assertIn('nu este publicat', ev['error']); self.assertNotIn('Verifică internetul', ev['error'])       # not the internet's fault: say so
         self.assertEqual([f for f in os.listdir(self.prog)], [])
         self.assertFalse(self.core.media_busy)
         self.assertEqual(self.core.load_config()['media'], 'on')                          # the choice stays; the settings offer to try again
         self.srv.mode = 'range'
         self.assertTrue(self.core.media_allow()['started'])                               # and a new try works
         self.assertTrue([e for e in self.core.events.since(0) if e['kind'] == 'done' and e.get('job') == 'media'][-1] is not None)
+
+    # ---- the certificate of the download server (a fresh Windows laptop may not know GitHub's root certificate)
+    def https_core(self):
+        """A download from an https server whose certificate is signed by an authority the system does not know."""
+        ca = make_test_ca(self.d / 'tls')
+        if ca is None:
+            self.skipTest('the openssl program is needed to make a test certificate')
+        self.srv.stop()
+        self.srv = Srv({'/' + n: self.arch[n] for n in self.names}, tls=(str(ca[1]), str(ca[2])))
+        core = self.make_core()
+        core.media_retry_wait = 0
+        system = ssl.create_default_context()                          # does not know the test authority
+        bundled = ssl.create_default_context(cafile=str(ca[0]))        # the list that comes with the program knows it
+        with self.assertRaises(urllib.error.URLError) as cm:           # (the test itself: the system list really refuses this server)
+            urllib.request.urlopen(self.srv.base + '/' + self.names[0], context=system, timeout=10)
+        self.assertTrue(I.cert_problem(cm.exception), cm.exception)
+        return core, system, bundled
+
+    def test_the_second_list_of_certificates_is_used_when_the_system_does_not_know_the_server(self):
+        core, system, bundled = self.https_core()
+        core.tls_contexts = [system, bundled]
+        self.assertTrue(core.media_allow()['started'])
+        ev = self.wait_done(core)
+        self.assertTrue(ev['ok'], ev)
+        for n in self.names:
+            self.assertEqual((self.prog / n).read_bytes(), self.arch[n])
+        self.assertEqual(core._tls_pref, 1)                            # and the list that worked is the first one next time
+
+    def test_no_list_knows_the_certificate_so_the_message_says_so(self):
+        core, system, bundled = self.https_core()
+        core.tls_contexts = [system]
+        self.assertTrue(core.media_allow()['started'])
+        ev = self.wait_done(core)
+        self.assertFalse(ev['ok'])
+        self.assertIn('certificat', ev['error']); self.assertIn('Nu e o problemă de internet', ev['error'])
+        self.assertIn('issuer', ev['error'])                           # the technical reason is there, for the person who helps
+        self.assertNotIn('Verifică internetul', ev['error'])
+        self.assertEqual(self.srv.log, [])                             # nothing was sent to the server
+        self.assertEqual(os.listdir(self.prog), [])
+        self.assertFalse(core.media_busy)
+
+    def test_certificate_problem_is_not_retried_and_the_next_address_is_tried(self):
+        core, system, bundled = self.https_core()
+        plain = Srv({'/' + n: self.arch[n] for n in self.names})
+        try:
+            files = [{'name': n, 'size': len(self.arch[n]), 'urls': [self.srv.base + '/' + n, plain.base + '/' + n]} for n in self.names]
+            core = self.make_core(files=files)
+            core.media_retry_wait = 0
+            core.tls_contexts = [system]
+            self.assertTrue(core.media_allow()['started'])
+            self.assertTrue(self.wait_done(core)['ok'])
+            self.assertEqual(self.srv.log, [])
+            self.assertEqual([p for p, _ in plain.log if p == '/' + self.names[0]], ['/' + self.names[0]])
+        finally:
+            plain.stop()
+
+    def test_the_program_carries_a_second_list_of_certificates(self):
+        ctxs = I.tls_contexts()
+        self.assertGreaterEqual(len(ctxs), 1)
+        try:
+            import certifi
+        except ImportError:
+            self.skipTest('certifi is not installed here (the build installs it)')
+        self.assertEqual(len(ctxs), 2)
+        self.assertGreater(ctxs[1].cert_store_stats()['x509_ca'], 50)
 
     def test_a_damaged_download_is_refused_and_deleted(self):
         n = self.names[0]

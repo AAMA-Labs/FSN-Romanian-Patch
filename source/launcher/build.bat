@@ -79,6 +79,9 @@ if errorlevel 1 echo  [!] pywebview could not be installed. The program will sti
 echo  Installing pyinstaller ...
 "%VPY%" -m pip install --quiet pyinstaller
 if errorlevel 1 goto :fail
+echo  Installing certifi (the list of trusted certificates the program carries for its optional downloads) ...
+"%VPY%" -m pip install --quiet --upgrade certifi
+if errorlevel 1 goto :fail
 
 rem ---- 3. what goes inside (a folder of its own for each kind of build, so nothing of the other one is left over) ----
 "%VPY%" make_changelog.py "%PATCHDIR%"
@@ -115,7 +118,7 @@ if errorlevel 8 goto :fail
 rem ---- 4. pack ----
 echo  Packing (a minute or two) ...
 "%VPY%" -m PyInstaller --noconfirm --clean --onefile %MODE% --name "%OUT%" --icon "assets\icon.ico" ^
-  --add-data "ui;ui" --add-data "%AS%;assets" --add-data "%PF%;patch_files" installer.py
+  --hidden-import certifi --collect-data certifi --add-data "ui;ui" --add-data "%AS%;assets" --add-data "%PF%;patch_files" installer.py
 if errorlevel 1 goto :fail
 if not exist "dist\%OUT%.exe" goto :fail
 copy /y "dist\%OUT%.exe" "%~dp0..\..\%OUT%.exe" >nul

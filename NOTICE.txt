@@ -16,6 +16,9 @@ What this repository / program contains:
   - two typefaces with their own licences: Fira Sans (SIL Open Font License 1.1, Mozilla Foundation and
     Telefonica S.A.) and TeX Gyre Bonum (GUST Font License). The licence texts are in
     source\launcher\assets\fonts.
+  - certifi, the list of trusted root certificates of the Mozilla project (Mozilla Public License 2.0), which
+    the program carries so that its optional download can verify the server on computers whose Windows lacks
+    some root certificates.
 
 What it does NOT contain: any file of the game, its scripts, pictures, music or videos, any artwork, music or
 clip of TYPE-MOON. Those are offered by the launcher only as an optional download that the user must allow,

@@ -169,6 +169,10 @@ async def main():
         check(await app.is_visible('#btn-min'), 'minimise visible in app window')
         check(not await pg.is_visible('#btn-min'), 'minimise hidden in browser window')
         # every picture and font of the page loaded (broken ones were the symptom in the built .exe)
+        try:                                                                       # the artwork is fetched after the page opens: give the pictures a moment to arrive
+            await app.wait_for_function("[...document.images].filter(i => !i.hidden).every(i => i.complete)", timeout=8000)
+        except Exception:
+            pass
         broken = await app.evaluate("[...document.images].filter(i => !i.hidden && (!i.complete || i.naturalWidth === 0)).map(i => i.src)")
         check(not broken, 'all images loaded: %s' % broken)
         fonts = await app.evaluate("document.fonts.ready.then(() => [...document.fonts].filter(f => f.status === 'error').map(f => f.family + ' ' + f.weight))")

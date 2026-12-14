@@ -29,6 +29,7 @@ import platform
 import random
 import re
 import shutil
+import ssl
 import struct
 import subprocess
 import sys
@@ -119,6 +120,35 @@ class _SafeRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         check_media_url(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class CertRejected(Exception):
+    """No list of trusted certificates that this program knows accepts the server's certificate."""
+
+
+def cert_problem(err):
+    """True when a download error is about the server's certificate (not about the connection)."""
+    reason = getattr(err, 'reason', err)
+    return isinstance(reason, ssl.SSLCertVerificationError) or isinstance(err, ssl.SSLCertVerificationError)
+
+
+def tls_contexts():
+    """The lists of trusted certificates to try, in this order: (1) the computer's own (on Windows its certificate store), then
+    (2) the list that comes with the program (certifi). A freshly installed Windows often lacks some of the root certificates that
+    GitHub uses (it fetches them later, but only for programs that ask Windows to do it), and then Python alone says
+    "unable to get local issuer certificate". The second list covers that case; the first one still covers computers whose antivirus
+    or firewall re-signs https traffic with its own certificate."""
+    out = []
+    try:
+        out.append(ssl.create_default_context())
+    except Exception:
+        pass
+    try:
+        import certifi
+        out.append(ssl.create_default_context(cafile=certifi.where()))
+    except Exception:
+        pass
+    return out
 
 
 def program_dir():
@@ -573,6 +603,8 @@ class Core:
         self.manifest = self._load_manifest()
         self.media_busy = False
         self._media_cancel = threading.Event()
+        self.tls_contexts = None        # filled at the first download (tls_contexts()); the tests put their own in
+        self._tls_pref = 0              # the list that worked last time goes first
         self.media_retry_wait = 2.0     # seconds between two attempts of one download (the tests set it to 0)
         self.opened_links = []          # what open_link opened (kept for the tests; FSN_TEST_NO_LAUNCH only records)
         self._dcache = {}               # difference files: header by (path, size, mtime); installed archives: verdict by (path, size, mtime)
@@ -1085,16 +1117,24 @@ class Core:
     def _media_fetch(self, f, target, done, total):
         part = target / (f['name'] + '.part')
         problem = ''
+        gone = True                                   # every address answered "404 not found": the file is simply not published (any more)
+        cert = ''                                     # why the certificate of the last address was refused (empty: it was not)
         for url in f['urls']:
-            problem = ''
+            problem, code, cert = '', 0, ''
             for attempt in range(3):
+                code = 0
                 try:
                     self._media_get(url, part, f, done, total)
                     problem = ''
                     break
                 except (MediaCancelled, MediaFatal):
                     raise
+                except CertRejected as e:
+                    cert = str(e)
+                    problem = 'certificat respins'
+                    break                                   # trying the same address again cannot change that
                 except urllib.error.HTTPError as e:
+                    code = e.code
                     problem = 'serverul a răspuns %d' % e.code
                     if e.code < 500 and e.code != 429:
                         break
@@ -1110,14 +1150,43 @@ class Core:
                 if self._media_cancel.is_set():
                     raise MediaCancelled()
             if not problem:
+                gone = False
                 break
+            if code != 404:
+                gone = False
+        if problem and gone:
+            raise RuntimeError('%s nu este publicat (eroare 404 la adresa de descărcare). Nu e o problemă de internet: fișierele opționale nu sunt (sau nu mai sunt) online. '
+                               'Launcherul funcționează și fără ele (aspect simplu, fără muzică); poți opri descărcarea din Setări.' % f['name'])
+        if problem and cert:
+            raise RuntimeError('Nu pot verifica certificatul de securitate al serverului de descărcare (%s). Nu e o problemă de internet: Windows de pe acest calculator '
+                               'nu recunoaște certificatul. Pornește Windows Update, verifică data și ora calculatorului și încearcă din nou. Dacă ai un antivirus care '
+                               'scanează conexiunile https, exclude programul sau oprește scanarea https. Launcherul funcționează și fără fișierele opționale.' % cert)
         if problem:
             raise RuntimeError('Nu am putut descărca %s: %s. Verifică internetul și încearcă din nou.' % (f['name'], problem))
         self._media_verify(part, f)
         os.replace(part, target / f['name'])
 
     def _media_get(self, url, part, f, done, total):
+        """One try of one address: with each list of trusted certificates in turn (the one that worked last time first) until one is accepted."""
         check_media_url(url)
+        if self.tls_contexts is None:
+            self.tls_contexts = tls_contexts()
+        ctxs = self.tls_contexts or [None]
+        pref = min(self._tls_pref, len(ctxs) - 1)
+        order = sorted(range(len(ctxs)), key=lambda i: i != pref)
+        why = ''
+        for i in order:
+            try:
+                self._media_get_once(url, part, f, done, total, ctxs[i], i)
+                return
+            except urllib.error.URLError as e:
+                if not cert_problem(e):
+                    raise
+                r = getattr(e, 'reason', e)
+                why = getattr(r, 'verify_message', '') or str(r)
+        raise CertRejected(why)
+
+    def _media_get_once(self, url, part, f, done, total, ctx, index):
         have = 0
         try:
             have = part.stat().st_size
@@ -1131,8 +1200,10 @@ class Core:
         headers = {'User-Agent': 'FSN-RO-Patch/%s' % self.manifest.get('version', '0')}
         if have:
             headers['Range'] = 'bytes=%d-' % have
-        opener = urllib.request.build_opener(_SafeRedirects())
+        handlers = [_SafeRedirects()] + ([urllib.request.HTTPSHandler(context=ctx)] if ctx is not None else [])
+        opener = urllib.request.build_opener(*handlers)
         with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as r:
+            self._tls_pref = index
             code = getattr(r, 'status', 200)
             if code == 200:
                 have = 0                                    # the server sent the whole file again (no Range support)
