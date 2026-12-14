@@ -37,6 +37,10 @@ button:disabled{cursor:default}
 /* ---- logo (the game's own title layers, same timing as the title screen) */
 #logo{position:absolute;left:0;top:0;width:800px;height:600px;transform-origin:0 0;transform:translate(296px,18px) scale(.66);pointer-events:none}
 #logo img{position:absolute}
+/* the entrance animations wait until every picture of the logo is loaded and decoded (app.js: logoPlay adds .go); before that nothing is drawn,
+   so the pictures never pop in half-way through an animation */
+#logo:not(.go) img{visibility:hidden;animation-play-state:paused!important}
+#logo .l-slash,#logo .l-crest,#logo .l-word,#logo .l-kana,#logo .l-glow{will-change:transform,opacity}
 img[data-art]:not([src]){display:none}
 /* the plain look: shown until the person allows the artwork (installer.py: media_allowed) and it is on the computer */
 .l-plain{position:absolute;left:0;top:0;width:800px;height:600px;display:none}
@@ -185,6 +189,9 @@ body.browser #btn-min{display:none}
 #in-logo{position:absolute;inset:0;transition:opacity .6s,transform .6s}
 #intro[data-phase=notice] #in-logo{opacity:0;transform:scale(1.06)}
 #in-logo>*{position:absolute}
+/* the intro logo starts only when its pictures are loaded and decoded (app.js: introStart adds .go): until then everything stands still at its first frame */
+#in-logo:not(.go),#in-logo:not(.go) *{animation-play-state:paused!important}
+#in-logo .lg-glow,#in-logo .lg-ringw,#in-logo .lg-p{will-change:opacity,transform}
 /* the built-in placeholder (used when there is no intro_logo.png) */
 #in-logo .lg-glow{left:310px;top:80px;width:500px;height:500px;border-radius:50%;background:radial-gradient(circle,rgba(216,41,74,.38) 0%,rgba(216,41,74,0) 66%);animation:lgGlow 2.4s .2s ease-out both}
 #in-logo .lg-ringw{left:300px;top:70px;width:520px;height:520px;animation:lgRing 2.2s ease-out both}
@@ -441,3 +448,15 @@ body.kbd .dr-item:focus,body.kbd .dr-tab:focus{outline:2px solid #9cc8ff;outline
 .st-card footer{display:flex;justify-content:flex-end;padding:10px 24px 18px}
 #st-done{height:38px;padding:0 28px;border-color:rgba(255,255,255,.75);background:rgba(150,22,48,.86);font:400 16px var(--serif);box-shadow:0 0 16px rgba(216,41,74,.35)}
 #st-done:hover{background:rgba(190,30,60,.92)}
+
+/* the restart after the download: above everything (also above the settings and the intro) */
+#rst{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:70;width:max-content;max-width:min(760px,calc(100vw - 24px));display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 10px 9px 16px;border-radius:14px;background:rgba(10,26,64,.96);border:1px solid rgba(255,196,92,.55);box-shadow:0 10px 36px rgba(0,0,0,.55);color:#f4f8ff;font-size:13px;line-height:1.35}
+#rst[hidden]{display:none}
+#rst.bad{border-color:rgba(255,120,120,.7);background:rgba(54,14,22,.96)}
+#rst-t{flex:1 1 280px}
+#rst-bar{position:absolute;left:14px;right:14px;bottom:3px;height:2px;border-radius:2px;background:rgba(255,255,255,.14);overflow:hidden}
+#rst-bar[hidden]{display:none}
+#rst-bar i{display:block;height:100%;width:100%;background:rgba(255,196,92,.9)}
+#rst button{border:0;border-radius:11px;height:28px;padding:0 14px;font:600 12.5px/1 var(--sans);color:#fff;background:rgba(255,255,255,.14);cursor:pointer}
+#rst button[hidden]{display:none}
+#rst-go{background:var(--crimson)!important}

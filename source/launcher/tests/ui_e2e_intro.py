@@ -28,7 +28,7 @@ _man = json.loads((LC / 'patch_files' / 'manifest.json').read_text(encoding='utf
 _man['media'] = {}
 (LC / 'patch_files' / 'manifest.json').write_text(json.dumps(_man), encoding='utf-8')
 noassets = tmp / 'noassets'; noassets.mkdir()      # the studio logo packed into the program is left out in scenarios A-H (tested in I)
-env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_INTRO_ASSETS=str(noassets))
+env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_INTRO_ASSETS=str(noassets))
 proc = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
 url = None
@@ -284,7 +284,7 @@ async def main():
         prog2.mkdir()
         shutil.copy(tmp / 'intro_away.webm', prog2 / 'intro.webm')
         setcfg(intro=True, notice_ok='3')
-        env2 = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog2), FSN_TEST_NO_LAUNCH='1')
+        env2 = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog2), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1')
         env2.pop('FSN_INTRO_ASSETS', None)
         proc2 = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env2,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')

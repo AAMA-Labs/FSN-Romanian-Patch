@@ -26,6 +26,7 @@ import http.client
 import json
 import os
 import platform
+import posixpath
 import random
 import re
 import shutil
@@ -631,6 +632,10 @@ class Core:
         self._update = {'state': 'idle'}  # what the last look at GitHub found (update_check); keys starting with _ never go to the page
         self.update_busy = False
         self.update_wait = 3.0          # seconds the new program must stay up before the old one is let go (the tests make it short)
+        self.restart_busy = False
+        self.restart_wait = 2.0         # the same, for the restart after the extras were downloaded
+        self._gate = threading.Lock()   # "is something running?" and "now it runs" are one step (two quick clicks must not start two installs)
+        self._cfg_lock = threading.RLock()  # read-change-write of config.json is one step (the page's requests, the downloads and the updater all save settings)
         self.exe_magic = b'MZ'          # a Windows program starts with these two letters (the tests change it)
         self.launched = []              # the new programs that were started (kept for the tests)
 
@@ -1112,13 +1117,16 @@ class Core:
             return {'started': False, 'error': 'Această versiune nu are o adresă de descărcare pentru clipuri.'}
         if st['need'] and not st['enough']:
             return {'started': False, 'error': 'Nu este destul spațiu pe %s: ai nevoie de %s (plus o rezervă), mai ai %s.' % (st['drive'] or 'disc', st['need_h'], st['free_h'])}
-        if self.media_busy:
-            return {'started': False, 'error': 'Descărcarea este deja în curs.'}
-        self.save_config(media='on')
-        if not st['need'] and st['ready']:
-            return {'started': False, 'error': '', 'ready': True}
-        self.media_busy = True
-        self._media_cancel.clear()
+        with self._gate:
+            if self.media_busy:
+                return {'started': False, 'error': 'Descărcarea este deja în curs.'}
+            if self.restart_busy:
+                return {'started': False, 'error': 'Launcherul repornește chiar acum. Încearcă din nou în câteva secunde.'}
+            self.save_config(media='on')
+            if not st['need'] and st['ready']:
+                return {'started': False, 'error': '', 'ready': True}
+            self._media_cancel.clear()                    # before the flag: a "deny" that comes right after must not lose its stop signal
+            self.media_busy = True
         self.events.emit('start', job='media')
         threading.Thread(target=self._media_work, daemon=True).start()
         return {'started': True}
@@ -1163,20 +1171,20 @@ class Core:
         stamp = self.install_stamp()
         if not stamp:
             return False
-        cfg = self.load_config()
-        old = cfg.get('install_stamp')
-        if old == stamp:
-            return False
-        fresh = bool(old) and not updated
-        if fresh:
-            for k in self.CHOICE_KEYS:
-                cfg.pop(k, None)
-        cfg['install_stamp'] = stamp
-        try:
-            self.config_path.parent.mkdir(parents=True, exist_ok=True)
-            self.config_path.write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding='utf-8')
-        except OSError:
-            return False
+        with self._cfg_lock:
+            cfg = self.load_config()
+            old = cfg.get('install_stamp')
+            if old == stamp:
+                return False
+            fresh = bool(old) and not updated
+            if fresh:
+                for k in self.CHOICE_KEYS:
+                    cfg.pop(k, None)
+            cfg['install_stamp'] = stamp
+            try:
+                self._write_config(cfg)
+            except OSError:
+                return False
         if fresh:
             log_line('a new copy of the program: the terms and the question about the extras are asked again')
         return fresh
@@ -1186,14 +1194,14 @@ class Core:
         music volume and the other settings stay. A running download is stopped."""
         if self.media_busy:
             self._media_cancel.set()
-        cfg = self.load_config()
-        for k in self.CHOICE_KEYS:
-            cfg.pop(k, None)
-        try:
-            self.config_path.parent.mkdir(parents=True, exist_ok=True)
-            self.config_path.write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding='utf-8')
-        except OSError as e:
-            return {'ok': False, 'error': 'Nu am putut șterge alegerile (%s).' % e}
+        with self._cfg_lock:
+            cfg = self.load_config()
+            for k in self.CHOICE_KEYS:
+                cfg.pop(k, None)
+            try:
+                self._write_config(cfg)
+            except OSError as e:
+                return {'ok': False, 'error': 'Nu am putut șterge alegerile (%s).' % e}
         return {'ok': True, 'error': ''}
 
     def media_remove(self):
@@ -1575,14 +1583,15 @@ class Core:
         up = self._update
         if up.get('state') != 'available' or not up.get('_url'):
             return {'started': False, 'error': 'Nu este nicio versiune nouă de instalat.'}
-        if self.busy or self.media_busy:
-            return {'started': False, 'error': 'Așteaptă să se termine instalarea sau descărcarea în curs, apoi încearcă din nou.'}
-        if self.update_busy:
-            return {'started': False, 'error': 'Actualizarea este deja în curs.'}
         exe = self._update_exe()
-        if exe is None or not self._can_write_into(exe.parent):
-            return {'started': False, 'error': 'Nu pot scrie în folderul programului, deci nu mă pot înlocui singur. Descarcă versiunea nouă de pe pagina ei.', 'page': True}
-        self.update_busy = True
+        with self._gate:
+            if self.busy or self.media_busy or self.restart_busy:
+                return {'started': False, 'error': 'Așteaptă să se termine instalarea sau descărcarea în curs, apoi încearcă din nou.'}
+            if self.update_busy:
+                return {'started': False, 'error': 'Actualizarea este deja în curs.'}
+            if exe is None or not self._can_write_into(exe.parent):
+                return {'started': False, 'error': 'Nu pot scrie în folderul programului, deci nu mă pot înlocui singur. Descarcă versiunea nouă de pe pagina ei.', 'page': True}
+            self.update_busy = True
         threading.Thread(target=self._update_work, args=(exe, dict(up), done), daemon=True).start()
         return {'started': True, 'error': ''}
 
@@ -1640,7 +1649,7 @@ class Core:
             raise MediaFatal('suma de control nu se potrivește')
         self.events.emit('progress', job='update', pct=100, label='verificat')
 
-    def _spawn_new(self, exe):
+    def _spawn_new(self, exe, args=()):
         """Starts the new program as a separate process. A one-file PyInstaller program that starts a copy of itself must say so, or the copy
         would use the files the old one unpacked (which are deleted when the old one closes)."""
         if os.environ.get('FSN_TEST_NO_LAUNCH'):
@@ -1650,10 +1659,56 @@ class Core:
         env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
         env['FSN_UPDATED'] = '1'
         flags = (0x00000008 | 0x00000200) if IS_WIN else 0                    # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        proc = subprocess.Popen([str(exe)], cwd=str(exe.parent), env=env, close_fds=True, creationflags=flags,
+        proc = subprocess.Popen([str(exe)] + [str(a) for a in args], cwd=str(Path(exe).parent), env=env, close_fds=True, creationflags=flags,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.launched.append(str(exe))
         return proc
+
+    # ---- restart: when the clips, the music and the artwork have been downloaded the launcher starts over by itself (a fresh start is what
+    # shows all of them), so the person does not have to close it and open it again
+    def auto_restart_on(self):
+        if os.environ.get('FSN_NO_AUTORESTART'):                    # the tests that are not about the restart
+            return False
+        return self.load_config().get('auto_restart') is not False
+
+    def restart_command(self):
+        """The command line that starts this very program again."""
+        if getattr(sys, 'frozen', False):
+            return [sys.executable] + sys.argv[1:]
+        return [sys.executable, str(Path(__file__).resolve())] + sys.argv[1:]
+
+    def restart_self(self, done=None):
+        """Starts a new copy of this program; done(True) is called when it stays up, and the old window closes then. {'started', 'error'}.
+        Not while the installer, a download or an update is running (the person's work is never cut short)."""
+        with self._gate:
+            if self.busy or self.media_busy or self.update_busy:
+                return {'started': False, 'error': 'Așteaptă să se termine lucrul în curs (instalarea sau descărcarea), apoi încearcă din nou.'}
+            if self.restart_busy:
+                return {'started': False, 'error': 'Repornirea este deja în curs.'}
+            self.restart_busy = True
+        threading.Thread(target=self._restart_work, args=(self.restart_command(), done), daemon=True).start()
+        return {'started': True, 'error': ''}
+
+    def _restart_work(self, cmd, done):
+        ok, err = False, ''
+        try:
+            proc = self._spawn_new(cmd[0], cmd[1:])
+            log_line('restart: a new copy was started (%s)' % Path(cmd[0]).name)
+            if proc is not None:
+                t = time.time()
+                while time.time() - t < self.restart_wait and proc.poll() is None:
+                    time.sleep(0.1)
+                if proc.poll() is not None:
+                    raise RuntimeError('programul nou s-a oprit imediat după pornire (cod %s)' % proc.poll())
+            ok = True
+        except Exception as e:
+            err = 'Nu am putut reporni launcherul: %s. Închide-l și deschide-l tu.' % e
+            log_line('restart: %s' % e)
+        finally:
+            self.restart_busy = False
+            self.events.emit('done', job='restart', ok=ok, error=err)
+        if ok and done:
+            done(True)
 
     def _update_swap(self, exe, new, old):
         """The running program steps aside (a running .exe can be renamed but not overwritten), the new one takes its name and is started.
@@ -1693,22 +1748,51 @@ class Core:
 
     # ---- settings
     def load_config(self):
-        try:
-            return json.loads(self.config_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return {}
+        for attempt in range(2):
+            try:
+                cfg = json.loads(self.config_path.read_text(encoding='utf-8'))
+                return cfg if isinstance(cfg, dict) else {}
+            except FileNotFoundError:
+                return {}
+            except (OSError, ValueError):
+                time.sleep(0.03)                            # half written by another process (or locked for a moment): look again before giving up
+        return {}
 
-    def save_config(self, **kw):
-        cfg = self.load_config()
-        if self.config_path.is_file() and all(cfg.get(k) == v for k, v in kw.items()):
-            return cfg                                     # nothing new: no disk write on every window focus
-        cfg.update(kw)
+    def _write_config(self, cfg):
+        """Writes config.json all at once: the new text goes to a file beside it, which then takes the place of the old one. A reader (or a
+        crash, or a power cut) never sees half a file, so the settings are never lost to an empty read followed by a save."""
+        path = self.config_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(cfg, indent=1, ensure_ascii=False)
+        tmp = path.with_name(path.name + '.tmp')
         try:
-            self.config_path.parent.mkdir(parents=True, exist_ok=True)
-            self.config_path.write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding='utf-8')
+            tmp.write_text(text, encoding='utf-8')
+            for attempt in range(6):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:                     # a virus scanner or another reader holds the old file for a moment (Windows)
+                    time.sleep(0.05)
         except OSError:
             pass
-        return cfg
+        try:
+            if tmp.is_file():
+                tmp.unlink()                                # our own temporary file
+        except OSError:
+            pass
+        path.write_text(text, encoding='utf-8')             # last resort: in place (raises OSError when even that fails)
+
+    def save_config(self, **kw):
+        with self._cfg_lock:
+            cfg = self.load_config()
+            if self.config_path.is_file() and all(cfg.get(k) == v for k, v in kw.items()):
+                return cfg                                 # nothing new: no disk write on every window focus
+            cfg.update(kw)
+            try:
+                self._write_config(cfg)
+            except OSError:
+                pass
+            return cfg
 
     def volume(self):
         """Music volume 0-100 (100 = the launcher's normal level)."""
@@ -2197,9 +2281,12 @@ class Core:
 
     # ---- run a job in the background so the window stays alive
     def run_job(self, kind, folder, ids):
-        if self.busy:
-            return {'started': False, 'error': 'O operație este deja în curs.'}
-        self.busy = True
+        with self._gate:
+            if self.busy:
+                return {'started': False, 'error': 'O operație este deja în curs.'}
+            if self.restart_busy:
+                return {'started': False, 'error': 'Launcherul repornește chiar acum. Încearcă din nou în câteva secunde.'}
+            self.busy = True
         self.events.emit('start', job=kind)
 
         def work():
@@ -2333,7 +2420,7 @@ class Api:
         return {'title': c.manifest['title'], 'version': c.manifest['version'], 'components': c.components(), 'options': c.options(),
                 'art': c.art_state()['art'], 'art_v': c.art_state()['v'], 'changelog': c.changelog(), 'music_muted': bool(c.load_config().get('music_muted', False)),
                 'close_on_play': bool(c.load_config().get('close_on_play', True)), 'locale': c.locale_info(), 'intro': c.intro_state(),
-                'media': c.media_state(), 'links': c.links(), 'volume': c.volume(), 'lang': c.lang(), 'langs': LANGS, 'updates': c.updates_on()}
+                'media': c.media_state(), 'links': c.links(), 'volume': c.volume(), 'lang': c.lang(), 'langs': LANGS, 'updates': c.updates_on(), 'auto_restart': c.auto_restart_on()}
 
     def detect_game(self):
         g, why = self._core.find_game_ex()
@@ -2484,6 +2571,9 @@ class Api:
     def update_page(self):
         return self._core.update_page()
 
+    def restart(self):
+        return self._core.restart_self(done=lambda ok: self.close())
+
     def set_updates(self, on):
         return self._core.set_updates(bool(on))
 
@@ -2581,7 +2671,10 @@ def make_server(api):
             base = root
             extra = None
             if rel.startswith('assets/'):
-                base, rel = HERE / 'assets', rel[len('assets/'):]
+                base, rel = HERE / 'assets', posixpath.normpath(rel[len('assets/'):].replace('\\', '/'))      # "./img/x" or "img//x" must not slip past the permission check
+                if rel.startswith('..') or rel.startswith('/'):
+                    self.send_error(404)
+                    return
                 if not api._core.asset_allowed(rel):          # artwork and music only with the person's permission
                     self.send_error(404)
                     return
@@ -2685,8 +2778,11 @@ def make_server(api):
                 self.send_error(403)
                 return
             name = self.path[5:]
-            n = int(self.headers.get('Content-Length', 0) or 0)
             try:
+                n = int(self.headers.get('Content-Length', 0) or 0)
+                if n < 0 or n > 1 << 20:
+                    self.close_connection = True               # the body is not read: this connection cannot be used again
+                    raise ValueError('cerere prea mare')
                 args = json.loads(self.rfile.read(n).decode('utf-8') or '[]')
                 if name.startswith('_') or not hasattr(api, name):
                     raise AttributeError(name)

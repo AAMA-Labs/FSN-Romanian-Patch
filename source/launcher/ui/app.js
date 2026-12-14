@@ -428,6 +428,7 @@ async function fixGame() {
 function onEvent(e) {
   if (e.job === 'media') { onMediaEvent(e); return; }       // the download of the promotional clips runs beside the installer
   if (e.job === 'update') { onUpdateEvent(e); return; }     // the update of the program itself
+  if (e.job === 'restart') { onRestartEvent(e); return; }   // the launcher starting over after the download
   if (e.kind === 'start') {
     S.busy = true; S.job = e.job; renderButtons(); setFill(0);
     say(e.job === 'install' ? 'Se instalează… Lasă fereastra deschisă până se termină.' : 'Se elimină patch-urile… Câteva clipe.');
@@ -503,6 +504,11 @@ function startTrack() {
 }
 window.__fsnTrack = () => ({ n: S.trackStarts || 0, age: ac ? ac.currentTime - (S.trackAt || 0) : null, gain: master ? master.gain.value : null, state: ac ? ac.state : null });   // read-only status, for the tests
 async function initMusic() {
+  if (ac || S.musicLoading) return;                // already there, or on its way (the start-up and the permission can both ask)
+  S.musicLoading = true;
+  try { await loadMusic(); } finally { S.musicLoading = false; }
+}
+async function loadMusic() {
   let m;
   try { m = await api('music_meta', S.folder || null); } catch (e) { m = null; }
   if (!m || m.source === 'none') { $('#btn-mute').hidden = true; return; }
@@ -552,14 +558,59 @@ document.addEventListener('keydown', unlock, true);
 
 // ------------------------------------------------------------------ start-up intro: logo, fan-project notice, then the person's own video
 // The page is shown on top of everything (#intro). The launcher keeps loading behind it. Videos (packed into the exe from assets/intro) are optional; with several, one is picked at random.
-const T0 = performance.now();
 const LOGO_MS = REDUCED ? 1200 : 2800, NOTICE_MS = 4500;
-const intro = { on: false, phase: '', replay: false, need: false, gate: false, noticeAt: 0, loaded: false, att: 0, cb: null, timers: [] };
+const intro = { on: false, phase: '', replay: false, need: false, gate: false, noticeAt: 0, loaded: false, att: 0, logoTok: 0, cb: null, timers: [] };
 
 function clog(m) { api('client_log', String(m).slice(0, 300)).catch(() => {}); }
 function introClear() { intro.timers.forEach(clearTimeout); intro.timers = []; }
 function introAfter(ms, fn) { intro.timers.push(setTimeout(fn, ms)); }
-function introPhase(p) { intro.phase = p; $('#intro').dataset.phase = p; }
+function introPhase(p) { intro.phase = p; $('#intro').dataset.phase = p; if (p !== 'logo') flushLater(); }
+
+// What may wait until the start-up logo is over (decoding the music, loading the pictures of the window behind it) waits, so that the logo has the
+// whole machine to itself while it plays.
+const later = [];
+function afterLogo(fn) {
+  if (!intro.on || intro.phase !== 'logo') { fn(); return; }
+  later.push(fn);
+  setTimeout(flushLater, 9000);                    // never forgotten, whatever happens to the intro
+}
+function flushLater() { while (later.length) { try { later.shift()(); } catch (e) { clog('later: ' + e); } } }
+
+// A picture counts as ready when it is loaded AND decoded: an animation that starts before that runs on an empty layer and the picture pops in
+// half-way (that was the stutter of the logo on the first start). Never waits for ever: after `ms` (or when the picture cannot be loaded) it goes on.
+function decoded(im, ms) {
+  return new Promise((res) => {
+    if (!im || !im.getAttribute('src')) { res(); return; }
+    let fin = false, tm = 0;
+    const end = () => { if (!fin) { fin = true; clearTimeout(tm); res(); } };
+    tm = setTimeout(end, ms || 2500);
+    const dec = () => { (im.decode ? im.decode() : Promise.resolve()).then(end, end); };
+    if (im.complete) { if (im.naturalWidth) dec(); else end(); }
+    else { im.addEventListener('load', dec, { once: true }); im.addEventListener('error', end, { once: true }); }
+  });
+}
+// two frames later, so that what was just decoded has been drawn once before the animation begins
+function nextFrames() {
+  return new Promise((res) => { const t = setTimeout(res, 400); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); res(); })); });
+}
+
+// The logo of the main window: its entrance animations start only when all its pictures are decoded (css: #logo:not(.go) is frozen and invisible).
+// again = start the entrance from the beginning (after the intro, after the pictures arrived).
+let logoTok = 0;
+function logoPlay(again) {
+  const box = $('#logo');
+  if (!box) return;
+  const tok = ++logoTok, layers = box.querySelectorAll('.l-slash, .l-crest, .l-word, .l-kana, .l-glow');
+  if (again) {
+    box.classList.remove('go');
+    layers.forEach((n) => { n.style.animation = 'none'; });
+    void box.offsetWidth;
+    layers.forEach((n) => { n.style.animation = ''; });
+  }
+  if (intro.on) return;                            // introEnd starts it
+  const run = () => { if (tok === logoTok) box.classList.add('go'); };
+  Promise.all([...box.querySelectorAll('img[data-art][src]')].map((im) => decoded(im, 2500))).then(nextFrames).then(run, run);
+}
 function mediaUrl(kind, name) { return '/media?k=' + kind + '&t=' + encodeURIComponent(TOKEN) + '&n=' + encodeURIComponent(name || ''); }
 
 
@@ -711,15 +762,20 @@ function introStart(replay, direct) {
     $('#stage').setAttribute('inert', '');
     introClear();
     if (replay) {                                  // new nodes, so that the entrance animations run again
-      const old = $('#in-logo');
-      old.replaceWith(old.cloneNode(true));
+      const old = $('#in-logo'), fresh = old.cloneNode(true);
+      fresh.classList.remove('go');
+      old.replaceWith(fresh);
     }
     const box = $('#in-logo'), img = $('#in-logo-img'), custom = !!(I.logo && TOKEN);
+    box.classList.remove('go');                    // frozen at its first frame (css) until everything the animation needs has been decoded
+    const tok = ++intro.logoTok, pending = [decoded(box.querySelector('.lg-ring'), 2000)];
     el.classList.toggle('studio', custom);
     if (custom) {                                  // the person's own logo (intro_logo.png next to the program, or the one inside the program)
       const url = mediaUrl('logo', I.logo_name);
-      img.onload = () => logoLayout(img, url);
-      img.onerror = () => { box.classList.remove('custom'); el.classList.remove('studio'); img.hidden = true; clog('intro logo: cannot load ' + I.logo_name); };
+      pending.push(new Promise((res) => {
+        img.onload = () => { logoLayout(img, url); decoded(img, 2000).then(res); };
+        img.onerror = () => { box.classList.remove('custom'); el.classList.remove('studio'); img.hidden = true; clog('intro logo: cannot load ' + I.logo_name); res(); };
+      }));
       img.hidden = false;
       box.classList.add('custom');
       img.src = url;
@@ -729,9 +785,14 @@ function introStart(replay, direct) {
     el.classList.remove('out');
     el.hidden = false;
     introPhase('logo');
-    if (direct === 'media') { introMedia(); return; }          // terms already accepted and the intro is switched off: only the one-time question about the clips
+    if (direct === 'media') { box.classList.add('go'); introMedia(); return; }          // terms already accepted and the intro is switched off: only the one-time question about the clips
     const ms = REDUCED ? LOGO_MS : (custom ? 4000 : LOGO_MS);
-    introAfter(replay ? ms : Math.max(500, ms - (performance.now() - T0)), introNotice);
+    // the logo plays (and its time starts) when its pictures are ready, not before
+    Promise.all(pending).then(nextFrames).then(() => {
+      if (tok !== intro.logoTok || !intro.on || intro.phase !== 'logo') return;
+      box.classList.add('go');
+      introAfter(ms, introNotice);
+    });
   });
 }
 
@@ -822,7 +883,8 @@ function introEnd() {
   startTrack();                                    // the track went on silently behind the intro: begin it again, from its first note
   volume();
   unlock();
-  document.querySelectorAll('#logo .l-slash, #logo .l-crest, #logo .l-word, #logo .l-kana').forEach((n) => { n.style.animation = 'none'; void n.offsetWidth; n.style.animation = ''; });
+  flushLater();
+  logoPlay(true);                                  // the entrance of the main logo, from its first frame, once its pictures are decoded
   const cb = intro.cb; intro.cb = null;
   if (cb) cb();
   setTimeout(maybeCheckUpdate, 1500);
@@ -870,18 +932,31 @@ addEventListener('keydown', (e) => {
 // ------------------------------------------------------------------ artwork and music: only with the person's permission (the same switch as the clips)
 // Without it the window keeps a plain look of its own and plays nothing. With it the files come from launcher_extras.xp3 (a download
 // like the clips); installer.py serves them only while the permission is on.
-function applyArt(on, v) {
+// hold: the page is at the start-up logo, so the pictures of the window behind it wait until the logo is over (the pictures of the intro itself do not)
+function applyArt(on, v, hold) {
   document.body.classList.toggle('art', !!on);
+  if (intro.on && intro.phase === 'logo') hold = true;
+  let fresh = false;
   document.querySelectorAll('img[data-art]').forEach((im) => {
-    if (on) { const s = '../assets/' + im.dataset.art + '?v=' + (v || 0); if (im.getAttribute('src') !== s) im.setAttribute('src', s); }
-    else if (im.hasAttribute('src')) im.removeAttribute('src');
+    const inIntro = !!im.closest('#intro');
+    if (on) {
+      if (hold && !inIntro) return;
+      const s = '../assets/' + im.dataset.art + '?v=' + (v || 0);
+      if (im.getAttribute('src') !== s) { im.decoding = 'async'; im.setAttribute('src', s); if (!inIntro) fresh = true; }
+    } else if (im.hasAttribute('src')) im.removeAttribute('src');
   });
+  if (hold && on) { later.push(() => applyArt(on, v)); setTimeout(flushLater, 9000); }   // (the intro may not have started yet, so no afterLogo here)
+  if (fresh) logoPlay(true);                       // new pictures: the entrance starts when they are decoded
 }
-async function syncExtras() {
+async function syncExtras(tries) {
   let a;
   try { a = await api('art_state'); } catch (e) { return; }
   applyArt(a.art, a.v);
   S.artV = a.v;
+  // the permission is on and the files are here, but the pictures could not be read a moment ago (a virus scanner may still be looking at a file that
+  // has just arrived): ask again a few times, so that the new look appears without a restart
+  const md = S.info.media || {};
+  if (!a.art && md.choice === 'on' && md.ready && (tries || 0) < 3) setTimeout(() => syncExtras((tries || 0) + 1), 1500);
   const la = a.links || {};
   if (JSON.stringify(la) !== JSON.stringify(S.linkArt || {})) { S.linkArt = la; refreshDock(); }   // the logos on the links come and go with the permission
   let m = null;
@@ -1065,8 +1140,9 @@ function onMediaEvent(e) {
     S.dl = false;
     $('#dlcancel').hidden = true;
     if (!S.busy) { setFill(e.ok ? 100 : 0); $('#pct').textContent = ''; }
-    say(e.ok ? 'Clipurile, muzica și grafica sunt descărcate și verificate. Clipurile apar la următoarea pornire (sau apasă ▶ din colț).' : (e.error || 'Descărcarea nu s-a terminat.'), e.ok ? '' : 'err');
-    loadIntroInfo().then(loadMedia).then(stRender);
+    const again = e.ok && S.info.auto_restart !== false;
+    say(e.ok ? 'Clipurile, muzica și grafica sunt descărcate și verificate.' + (again ? ' Launcherul repornește singur în câteva clipe, ca să apară toate.' : ' Clipurile apar la următoarea pornire (sau apasă ▶ din colț).') : (e.error || 'Descărcarea nu s-a terminat.'), e.ok ? '' : 'err');
+    loadIntroInfo().then(loadMedia).then((m) => { stRender(); if (again && m && m.choice === 'on' && m.ready) rstPlan(); });
   }
 }
 $('#dlcancel').addEventListener('click', () => { blip(300, 0.1, 0.04); api('media_cancel').catch(() => {}); });
@@ -1388,6 +1464,68 @@ $('#upd-go').addEventListener('click', async () => {
   updRender();
 });
 
+// ------------------------------------------------------------------ after the download the launcher starts over by itself
+// A fresh start is what shows everything (the clips at the intro, the music, the artwork), so the person does not have to close the window and open it
+// again. A short countdown with a way out comes first; nothing is cut short: the restart waits while the installer, the intro or a download runs.
+const R = { mode: 'idle', end: 0, timer: 0, err: '', tries: 0 };
+const RESTART_SECS = 6;
+function rstRender() {
+  const box = $('#rst');
+  box.hidden = R.mode === 'idle';
+  box.classList.toggle('bad', R.mode === 'bad');
+  const t = $('#rst-t'), go = $('#rst-go'), x = $('#rst-x');
+  go.hidden = R.mode !== 'count';
+  x.hidden = R.mode === 'busy';
+  x.textContent = R.mode === 'bad' ? 'Închide' : 'Anulează';
+  $('#rst-bar').hidden = R.mode !== 'count';
+  if (R.mode === 'wait') t.textContent = 'Descărcarea s-a terminat. Repornesc launcherul imediat ce se termină ce e în curs.';
+  else if (R.mode === 'count') {
+    const left = Math.max(0, Math.ceil((R.end - performance.now()) / 1000));
+    t.textContent = 'Descărcarea s-a terminat. Repornesc launcherul în ' + left + ' s, ca să apară clipurile, muzica și grafica.';
+    $('#rst-bar i').style.width = Math.max(0, Math.min(100, 100 * (R.end - performance.now()) / (RESTART_SECS * 1000))) + '%';
+  } else if (R.mode === 'busy') t.textContent = 'Repornesc launcherul… Fereastra aceasta se închide singură.';
+  else if (R.mode === 'bad') t.textContent = R.err || 'Nu am putut reporni launcherul. Închide-l și deschide-l tu.';
+}
+function rstFree() { return !S.busy && !S.dl && !intro.on && U.mode !== 'busy'; }
+function rstTick() {
+  clearTimeout(R.timer);
+  if (R.mode === 'wait' && rstFree()) { R.mode = 'count'; R.end = performance.now() + RESTART_SECS * 1000; }
+  if (R.mode === 'count') {
+    if (!rstFree()) { R.mode = 'wait'; }                 // the person started something meanwhile: the countdown begins again afterwards
+    else if (performance.now() >= R.end) { rstGo(); return; }
+  }
+  if (R.mode === 'wait' || R.mode === 'count') { rstRender(); R.timer = setTimeout(rstTick, R.mode === 'count' ? 200 : 500); }
+}
+function rstPlan() {
+  if (S.info.auto_restart === false || R.mode !== 'idle' || !(TOKEN || (window.pywebview && window.pywebview.api))) return;
+  R.mode = 'wait'; R.tries = 0;
+  rstTick();
+}
+async function rstGo() {
+  clearTimeout(R.timer);
+  if (!rstFree()) { R.mode = 'wait'; rstTick(); return; }
+  R.mode = 'busy'; rstRender();
+  let r;
+  try { r = await api('restart'); } catch (e) { r = { started: false, error: e.message }; }
+  if (r && r.started) { stopMusic(); say('Repornesc launcherul… Fereastra aceasta se închide singură.'); return; }
+  if (R.tries++ < 20) { R.mode = 'wait'; rstTick(); return; }    // the back end was still busy for a moment: try again
+  R.mode = 'bad'; R.err = (r && r.error) || 'Nu am putut reporni launcherul. Închide-l și deschide-l tu.';
+  rstRender(); say(R.err, 'err');
+}
+function onRestartEvent(e) {
+  if (e.kind !== 'done') return;
+  if (e.ok) { R.mode = 'busy'; }
+  else { R.mode = 'bad'; R.err = e.error || 'Nu am putut reporni launcherul.'; say(R.err, 'err'); }
+  rstRender();
+}
+$('#rst-go').addEventListener('click', () => { if (R.mode === 'count') { blip(520, 0.12, 0.05); rstGo(); } });
+$('#rst-x').addEventListener('click', () => {
+  if (R.mode === 'busy') return;
+  const was = R.mode;
+  clearTimeout(R.timer); R.mode = 'idle'; rstRender();
+  if (was !== 'bad') say('Bine, rămân pornit. Clipurile, muzica și grafica apar complet la următoarea pornire.');
+});
+
 async function boot() {
   await ready();
   setInterval(() => api('ping').catch(() => {}), 4000);
@@ -1403,11 +1541,12 @@ async function boot() {
   S.linkArt = {}; S.artV = S.info.art_v;
   (S.info.links || []).forEach((l) => { if (l.art) S.linkArt[l.key] = l.art; });
   renderDock();
-  applyArt(S.info.art, S.info.art_v);
   const I = S.info.intro || {};
+  const atStart = !I.notice_ok || I.media === 'ask' || I.media_missing || I.enabled !== false;   // the intro (logo first) is going to show
+  applyArt(S.info.art, S.info.art_v, atStart);
   $('#opt-intro').checked = I.enabled !== false;
   // the terms always come first (until they are confirmed); then, once, the question about the promotional clips
-  if (!I.notice_ok || I.media === 'ask' || I.media_missing || I.enabled !== false) introStart(false, I.notice_ok && I.enabled === false ? 'media' : '');
+  if (atStart) introStart(false, I.notice_ok && I.enabled === false ? 'media' : '');
   else { $('#intro').hidden = true; $('#stage').removeAttribute('inert'); }
   document.body.classList.toggle('muted', S.muted);
   S.info.options.forEach((c) => { if (pickable(c)) S.picked.add(c.id); });
@@ -1422,7 +1561,7 @@ async function boot() {
   let g;
   try { g = await api('detect_game'); } catch (e) { g = { ok: false, folder: '', reason: 'Nu am găsit jocul singur.', components: [] }; }
   applyGame(g, true);
-  initMusic();
+  afterLogo(initMusic);                            // decoding the track is heavy: not while the logo plays
   setTimeout(() => { if (!intro.on) maybeCheckUpdate(); }, 2500);      // after the intro (introEnd asks too)
 }
 boot().catch((e) => { $('#intro').hidden = true; $('#stage').removeAttribute('inert'); say('Eroare la pornire: ' + e.message, 'err'); });

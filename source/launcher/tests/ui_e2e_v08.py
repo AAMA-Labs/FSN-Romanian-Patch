@@ -97,7 +97,8 @@ def start(tag, cfg, lc=None, extra=None):
     (appdata / 'FSN-RO-Patch' / 'config.json').write_text(json.dumps(c), encoding='utf-8')
     prog = d / 'Translation'; prog.mkdir()
     noassets = d / 'noassets'; noassets.mkdir()
-    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_INTRO_ASSETS=str(noassets), **(extra or {}))
+    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_INTRO_ASSETS=str(noassets))
+    env.update(extra or {})                          # (scenario L switches the restart back on)
     p = subprocess.Popen([sys.executable, '-B', str(lc / 'installer.py'), '--browser', '--no-open'], cwd=str(lc), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
     procs.append(p)
     url = None
@@ -506,6 +507,73 @@ async def main():
         except Exception:
             pass
         check('am șters' in await pgk.inner_text('#msg'), 'K: and the launcher says so')
+
+        # ============ L: when the download is finished the launcher restarts by itself (a countdown with a way out; never in the middle of something)
+        async def downloaded(tag, cfg_extra=None):
+            X = start(tag, dict({'notice_ok': '3', 'media': 'ask', 'intro': False}, **(cfg_extra or {})), extra={'FSN_NO_AUTORESTART': ''})
+            pgx = await ctx.new_page(); watch(pgx)
+            await pgx.goto(X['url'])
+            await wait_phase(pgx, 'media', 8000)
+            await pgx.wait_for_function("!document.querySelector('#md-allow').disabled", timeout=6000)
+            await pgx.click('#md-allow')
+            await wait_gone(pgx, 6000)
+            return X, pgx
+        # L1: the countdown appears when the download ends; "Anulează" keeps the window
+        L1, pgl = await downloaded('L1')
+        await pgl.wait_for_function("!document.querySelector('#rst').hidden", timeout=30000)
+        await pgl.wait_for_function("document.querySelector('#dlcancel').hidden", timeout=5000)
+        txt = await pgl.inner_text('#rst-t')
+        check('Repornesc launcherul în' in txt and 'clipurile, muzica și grafica' in txt, 'L: the download ends with a notice that the launcher restarts in a few seconds %r' % txt)
+        check(await pgl.is_visible('#rst-go') and await pgl.is_visible('#rst-x'), 'L: with "Repornește acum" and "Anulează"')
+        check(fits(await inside(pgl, '#rst')), 'L: the notice fits the window %s' % await inside(pgl, '#rst'))
+        await pgl.screenshot(path=str(OUT / 'v16_restart_notice.png'))
+        try: await pgl.wait_for_function("document.querySelector('#msg').textContent.includes('repornește singur')", timeout=6000)
+        except Exception: pass
+        msg = await pgl.inner_text('#msg')
+        check('repornește singur' in msg, 'L: and the launcher says so in its message %r' % msg[:120])
+        await pgl.click('#rst-x')
+        check(not await pgl.is_visible('#rst'), 'L: "Anulează" hides the notice')
+        await pgl.wait_for_timeout(8500)
+        check(L1['proc'].poll() is None and 'a new copy was started' not in (L1['log'].read_text(encoding='utf-8') if L1['log'].exists() else ''), 'L: and nothing restarts after that')
+        try: await pgl.wait_for_function("document.querySelector('#msg').textContent.includes('rămân pornit')", timeout=6000)
+        except Exception: pass
+        check('rămân pornit' in await pgl.inner_text('#msg'), 'L: the launcher says it stays open')
+        art = await pgl.evaluate("document.body.classList.contains('art')")
+        check(art, 'L: the new look was already there without a restart')
+        L1['proc'].terminate()
+        # L2: nothing is cut short: with the intro on screen the restart waits, then counts down, then the new copy is started and this window closes
+        L2, pgl2 = await downloaded('L2')
+        await pgl2.click('#btn-intro')
+        await wait_phase(pgl2, 'logo', 3000)
+        await pgl2.wait_for_function("!document.querySelector('#rst').hidden", timeout=30000)
+        t2 = await pgl2.inner_text('#rst-t')
+        check('imediat ce se termină' in t2 and not await pgl2.is_visible('#rst-go'), 'L: while the intro is on screen the notice only says it will restart afterwards %r' % t2)
+        await pgl2.wait_for_timeout(3000)
+        check(L2['proc'].poll() is None and await shown(pgl2), 'L: and nothing restarts while the intro is on screen')
+        await wait_phase(pgl2, 'notice', 8000)          # the logo moves on by itself; the replay's card waits for the person
+        await pgl2.wait_for_timeout(900)
+        await pgl2.click('#in-ok')
+        try:                                            # the downloaded clip may play now: skip it
+            await wait_phase(pgl2, 'video', 4000)
+            await pgl2.click('#in-skip')
+        except Exception:
+            pass
+        await wait_gone(pgl2, 15000)
+        await pgl2.wait_for_function("document.querySelector('#rst-t').textContent.includes('în ') && !document.querySelector('#rst-go').hidden", timeout=8000)
+        check(True, 'L: when the intro is over the countdown begins')
+        t_end = time.time()
+        while L2['proc'].poll() is None and time.time() - t_end < 25: await asyncio.sleep(0.3)
+        check(L2['proc'].poll() is not None, 'L: after the countdown the old process closes by itself (%.1f s)' % (time.time() - t_end))
+        lg = L2['log'].read_text(encoding='utf-8') if L2['log'].exists() else ''
+        check('restart: a new copy was started' in lg, 'L: and the log says that a new copy was started')
+        check(L2['cfg']().get('media') == 'on' and L2['cfg']().get('notice_ok') == '3', 'L: the answers are kept for the new copy %s' % {k: L2['cfg']().get(k) for k in ('media', 'notice_ok')})
+        # L3: "Repornește acum" does not wait for the countdown
+        L3, pgl3 = await downloaded('L3')
+        await pgl3.wait_for_function("!document.querySelector('#rst').hidden && !document.querySelector('#rst-go').hidden", timeout=30000)
+        t_go = time.time()
+        await pgl3.click('#rst-go')
+        while L3['proc'].poll() is None and time.time() - t_go < 12: await asyncio.sleep(0.2)
+        check(L3['proc'].poll() is not None and time.time() - t_go < 8, 'L: "Repornește acum" restarts at once (%.1f s)' % (time.time() - t_go))
         await b.close()
     for pr in procs:
         if pr.poll() is None: pr.terminate()
