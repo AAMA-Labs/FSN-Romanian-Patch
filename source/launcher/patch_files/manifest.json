@@ -27,7 +27,7 @@
    "id": "saber",
    "file": "patch3.xp3",
    "title": "Traseul Fate (Saber)",
-   "desc": "Traseul Fate, zilele 1–3: replici, alegeri, titluri de scene și imagini",
+   "desc": "Traseul Fate, zilele 1–4: replici, alegeri, titluri de scene și imagini",
    "requires": [
     "prolog",
     "ui"
