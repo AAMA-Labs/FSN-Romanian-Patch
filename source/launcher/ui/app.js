@@ -272,6 +272,7 @@ function renderButtons() {
   $('#browse').disabled = S.busy;
   $('#path').disabled = S.busy;
   $('#fix').hidden = !running;
+  updRender();
 }
 
 function describe(g) {
@@ -426,6 +427,7 @@ async function fixGame() {
 
 function onEvent(e) {
   if (e.job === 'media') { onMediaEvent(e); return; }       // the download of the promotional clips runs beside the installer
+  if (e.job === 'update') { onUpdateEvent(e); return; }     // the update of the program itself
   if (e.kind === 'start') {
     S.busy = true; S.job = e.job; renderButtons(); setFill(0);
     say(e.job === 'install' ? 'Se instalează… Lasă fereastra deschisă până se termină.' : 'Se elimină patch-urile… Câteva clipe.');
@@ -755,7 +757,7 @@ function introNoticeDone() {
   introClear();
   const I = S.info.intro || {};
   if (!I.notice_ok) { I.notice_ok = true; api('ack_notice').catch(() => {}); }
-  if (I.media === 'ask' && TOKEN) introMedia(); else introAfterMedia();
+  if ((I.media === 'ask' || I.media_missing) && TOKEN) introMedia(); else introAfterMedia();
 }
 
 function introVideo(I) {
@@ -823,6 +825,7 @@ function introEnd() {
   document.querySelectorAll('#logo .l-slash, #logo .l-crest, #logo .l-word, #logo .l-kana').forEach((n) => { n.style.animation = 'none'; void n.offsetWidth; n.style.animation = ''; });
   const cb = intro.cb; intro.cb = null;
   if (cb) cb();
+  setTimeout(maybeCheckUpdate, 1500);
 }
 
 $('#in-ok').addEventListener('click', introNoticeDone);
@@ -990,10 +993,12 @@ function introMedia() {
   introPhase('media');
   const warn = $('#md-warn');
   warn.textContent = ''; warn.className = '';
+  $('#md-resume').hidden = true; $('#md-later').hidden = true;
   $('#md-allow').disabled = true; $('#md-deny').disabled = true;
   loadMedia().then((m) => {
     if (!intro.on || intro.phase !== 'media') return;
     if (!m.configured) { clog('clips: no download address in this version'); introEnd(); return; }
+    $('#md-resume').hidden = $('#md-later').hidden = !m.missing;   // allowed before, but the files are not here (a reinstall, a deleted folder, a download that failed)
     mediaFacts(m, $('#md-facts'));
     $('#md-allow').textContent = m.need ? 'Permit și descarc' : 'Permit';
     $('#md-allow').disabled = !!(m.need && !m.enough);
@@ -1026,11 +1031,19 @@ $('#md-deny').addEventListener('click', async () => {
   if (!intro.on || intro.phase !== 'media') return;
   blip(440, 0.1, 0.04);
   $('#md-allow').disabled = true; $('#md-deny').disabled = true;
-  try { await api('media_deny'); } catch (e) { /* the page still moves on */ }
+  let r = null;
+  try { r = await api('media_deny'); } catch (e) { /* the page still moves on */ }
   await loadIntroInfo();
   loadMedia();
   introEnd();
-  say('Am înțeles: clipurile, muzica și grafica protejate rămân oprite și nu se descarcă nimic. Le poți permite oricând din Setări.');
+  say('Am înțeles: clipurile, muzica și grafica protejate rămân oprite și nu se descarcă nimic' + (r && r.removed && r.removed.length ? '; am șters și fișierele descărcate mai înainte' : '') + '. Le poți permite oricând din Setări.');
+});
+$('#md-later').addEventListener('click', () => {
+  if (!intro.on || intro.phase !== 'media') return;
+  blip(440, 0.1, 0.04);
+  introEnd();
+  const note = 'Clipurile, muzica și grafica sunt permise, dar încă nedescărcate: le iei din Setări (rotița din colț).';
+  say(S.game && S.game.ok ? describe(S.game) + '\n' + note : note);   // keep the "what to install" message, the note goes under it
 });
 $('#in-reject').addEventListener('click', async () => {
   blip(300, 0.1, 0.04);
@@ -1070,6 +1083,7 @@ function stRender() {
   if ($('#settings').hidden) return;
   const m = S.info.media || {}, on = m.choice === 'on', busy = !!(S.dl || m.busy);
   $('#st-media-on').checked = on;
+  $('#st-upd-on').checked = S.info.updates !== false;
   $('#st-media-on').disabled = !m.configured;
   const anyFile = (m.files || []).some((f) => f.ready || f.partial || f.wrong_size);
   const partial = (m.files || []).some((f) => f.partial);
@@ -1077,7 +1091,7 @@ function stRender() {
   $('#st-dl').textContent = partial ? 'Reia descărcarea' : 'Descarcă fișierele';
   $('#st-dl').disabled = !!(m.need && !m.enough);
   $('#st-cancel').hidden = !busy;
-  $('#st-rm').hidden = busy || !anyFile;
+  $('#st-rm').hidden = busy || !(m.removable !== undefined ? m.removable : anyFile);
   if (!$('#st-rm').classList.contains('sure')) $('#st-rm').textContent = 'Șterge fișierele';
   $('#st-bar').hidden = !busy;
   if (busy) { stProgress(); return; }
@@ -1119,19 +1133,37 @@ $('#btn-settings').addEventListener('click', () => { blip(560, 0.1, 0.04); stOpe
 $('#st-x').addEventListener('click', stClose);
 $('#st-done').addEventListener('click', () => { blip(520, 0.1, 0.04); stClose(); });
 $('#st-scrim').addEventListener('pointerdown', stClose);
+$('#st-upd-on').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  try { await api('set_updates', on); } catch (x) { e.target.checked = !on; return; }
+  S.info.updates = on;
+  if (!on) { U.mode = 'idle'; updRender(); }
+  else { U.asked = false; U.dismissed = false; maybeCheckUpdate(); }
+});
+let offArmed = 0;
 $('#st-media-on').addEventListener('change', async (e) => {
   const want = e.target.checked;
+  let denied = null;
+  const mm = S.info.media || {};
+  if (!want && mm.removable && Date.now() > offArmed) {      // taking the permission back deletes the downloaded files (big, slow to get back): a second flip confirms
+    e.target.checked = true;
+    offArmed = Date.now() + 6000;
+    stNote('Dacă retragi permisiunea, fișierele descărcate (' + (mm.total_h || '') + ') se șterg de pe calculator. Mută comutatorul încă o dată ca să confirmi.', 'warn');
+    return;
+  }
+  offArmed = 0;
   e.target.disabled = true;
   if (want) {
     let r;
     try { r = await api('media_allow'); } catch (x) { r = { started: false, error: x.message }; }
     if (r && r.error) { await loadMedia(); stRender(); stNote(r.error, 'bad'); e.target.checked = false; e.target.disabled = false; return; }
   } else {
-    try { await api('media_deny'); } catch (x) { /* shown by the refresh */ }
+    try { denied = await api('media_deny'); } catch (x) { /* shown by the refresh */ }
   }
   await loadIntroInfo(); await loadMedia();
   e.target.disabled = false;
   stRender();
+  if (denied && denied.removed && denied.removed.length) stNote('Ai retras permisiunea: am șters ' + denied.removed.length + ' fișier(e) descărcate. Le poți descărca din nou dacă permiți.', 'ok');
 });
 $('#st-dl').addEventListener('click', async () => {
   let r;
@@ -1156,6 +1188,14 @@ $('#st-rm').addEventListener('click', async () => {
   await loadIntroInfo(); await loadMedia(); stRender();
   if (r && r.ok) stNote('Am șters ' + (r.removed || []).length + ' fișier(e). Le poți descărca din nou oricând.', 'ok');
   else stNote((r && r.error) || 'Nu am putut șterge fișierele.', 'bad');
+});
+$('#st-reset').addEventListener('click', async () => {      // start over: the terms and the question about the clips come back, nothing is deleted
+  let r;
+  try { r = await api('reset_choices'); } catch (x) { r = { ok: false, error: x.message }; }
+  if (!r || !r.ok) { stNote((r && r.error) || 'Nu am putut porni din nou alegerile.', 'bad'); return; }
+  stClose();
+  await loadIntroInfo(); await loadMedia();
+  introStart(false);
 });
 let volSaved = 0;
 $('#st-vol').addEventListener('input', (e) => {
@@ -1292,6 +1332,62 @@ $('#path').addEventListener('change', async () => {
 });
 addEventListener('focus', () => { if (!S.busy && S.folder) refresh(false).then(loadLocale); });
 
+// ------------------------------------------------------------------ updates: a small banner, only when GitHub has a program that differs from this one
+const U = { mode: 'idle', tag: '', size: '', pct: 0, err: '', asked: false, checking: false, dismissed: false };
+function updRender() {
+  const box = $('#upd');
+  if (!box) return;
+  box.hidden = U.mode === 'idle';
+  box.classList.toggle('bad', U.mode === 'bad');
+  const go = $('#upd-go'), t = $('#upd-t');
+  $('#upd-bar').hidden = U.mode !== 'busy';
+  go.hidden = $('#upd-x').hidden = U.mode === 'busy' || U.mode === 'done';
+  go.disabled = !!(S.busy || S.dl);                                   // not while the installer or the clips download is running
+  go.title = go.disabled ? 'Așteaptă să se termine instalarea sau descărcarea în curs.' : '';
+  if (U.mode === 'offer') { t.textContent = 'Versiune nouă' + (U.tag ? ': ' + U.tag : '') + (U.size ? ' · ' + U.size : ''); go.textContent = 'Actualizează'; }
+  else if (U.mode === 'busy') { t.textContent = 'Se descarcă versiunea nouă… ' + Math.round(U.pct) + '%'; $('#upd-bar i').style.width = Math.max(0, Math.min(100, U.pct)) + '%'; }
+  else if (U.mode === 'done') t.textContent = 'Repornesc cu versiunea nouă…';
+  else if (U.mode === 'bad') { t.textContent = 'Nu am putut actualiza'; go.textContent = 'Deschide pagina'; }
+  box.title = U.mode === 'bad' ? U.err : t.textContent;
+}
+async function maybeCheckUpdate() {
+  if (U.asked || U.checking || U.mode === 'busy' || S.info.updates === false || !TOKEN && !(window.pywebview && window.pywebview.api)) return;
+  U.checking = true;
+  try {
+    const r = await api('update_check');
+    if (r.state !== 'wait') U.asked = true;                          // 'wait' = the terms are not confirmed yet: ask again when the intro ends
+    if (r.state === 'available' && !U.dismissed) { U.mode = 'offer'; U.tag = r.tag || ''; U.size = r.size_h || ''; }
+    else if (U.mode === 'offer') U.mode = 'idle';
+  } catch (e) { U.asked = true; }                                    // never a problem for the person: no banner
+  U.checking = false;
+  updRender();
+}
+function onUpdateEvent(e) {
+  if (e.kind === 'start') { U.mode = 'busy'; U.pct = 0; }
+  else if (e.kind === 'progress') { U.mode = 'busy'; U.pct = e.pct || 0; }
+  else if (e.kind === 'done') {
+    if (e.ok) { U.mode = 'done'; say('Versiunea nouă e pornită. Închid această fereastră.'); }
+    else { U.mode = 'bad'; U.err = e.error || 'Nu am putut actualiza.'; say(U.err + ' Poți deschide pagina cu versiunile și o descarci de acolo.', 'err'); }
+  }
+  updRender();
+}
+$('#upd-x').addEventListener('click', () => { U.dismissed = true; U.mode = 'idle'; updRender(); });
+$('#upd-go').addEventListener('click', async () => {
+  if (U.mode === 'bad') {
+    let r; try { r = await api('update_page'); } catch (e) { r = { ok: false, error: e.message }; }
+    say(r && r.ok ? 'Am deschis pagina versiunilor în browser.' : ((r && r.error) || 'Nu am putut deschide pagina.'), r && r.ok ? '' : 'err');
+    return;
+  }
+  if (U.mode !== 'offer') return;
+  blip(520, 0.12, 0.05);
+  $('#upd-go').disabled = true;
+  let r;
+  try { r = await api('update_apply'); } catch (e) { r = { started: false, error: e.message }; }
+  if (r && r.started) { U.mode = 'busy'; U.pct = 0; }
+  else { U.mode = r && r.page ? 'bad' : 'offer'; U.err = (r && r.error) || 'Nu am putut actualiza.'; say(U.err, 'err'); }
+  updRender();
+});
+
 async function boot() {
   await ready();
   setInterval(() => api('ping').catch(() => {}), 4000);
@@ -1311,7 +1407,7 @@ async function boot() {
   const I = S.info.intro || {};
   $('#opt-intro').checked = I.enabled !== false;
   // the terms always come first (until they are confirmed); then, once, the question about the promotional clips
-  if (!I.notice_ok || I.media === 'ask' || I.enabled !== false) introStart(false, I.notice_ok && I.enabled === false ? 'media' : '');
+  if (!I.notice_ok || I.media === 'ask' || I.media_missing || I.enabled !== false) introStart(false, I.notice_ok && I.enabled === false ? 'media' : '');
   else { $('#intro').hidden = true; $('#stage').removeAttribute('inert'); }
   document.body.classList.toggle('muted', S.muted);
   S.info.options.forEach((c) => { if (pickable(c)) S.picked.add(c.id); });
@@ -1327,6 +1423,7 @@ async function boot() {
   try { g = await api('detect_game'); } catch (e) { g = { ok: false, folder: '', reason: 'Nu am găsit jocul singur.', components: [] }; }
   applyGame(g, true);
   initMusic();
+  setTimeout(() => { if (!intro.on) maybeCheckUpdate(); }, 2500);      // after the intro (introEnd asks too)
 }
 boot().catch((e) => { $('#intro').hidden = true; $('#stage').removeAttribute('inert'); say('Eroare la pornire: ' + e.message, 'err'); });
 setTimeout(() => { if (!S.info) $('#intro').hidden = true; }, 15000);   // never leave the intro up when the program does not answer

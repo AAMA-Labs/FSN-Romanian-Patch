@@ -18,9 +18,18 @@ prog = tmp / 'Translation'
 prog.mkdir()
 subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=4',
                 '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-c:v', 'libvpx', '-b:v', '400k', '-c:a', 'libvorbis', '-shortest', str(prog / 'intro.webm')], check=True)
+# a copy of the launcher whose manifest has no download list: the intro tests are about the logo, the terms and the clip, and with the media list
+# the launcher would (rightly) ask about the missing downloads first (that question is tested in ui_e2e_v08.py)
+LC = tmp / 'launcher'
+LC.mkdir()
+for n in ('installer.py', 'pack_intro.py', 'fsn_delta.py'): shutil.copy(ROOT / n, LC / n)
+for n in ('ui', 'assets', 'patch_files'): shutil.copytree(ROOT / n, LC / n)
+_man = json.loads((LC / 'patch_files' / 'manifest.json').read_text(encoding='utf-8'))
+_man['media'] = {}
+(LC / 'patch_files' / 'manifest.json').write_text(json.dumps(_man), encoding='utf-8')
 noassets = tmp / 'noassets'; noassets.mkdir()      # the studio logo packed into the program is left out in scenarios A-H (tested in I)
 env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_INTRO_ASSETS=str(noassets))
-proc = subprocess.Popen([sys.executable, '-B', str(ROOT / 'installer.py'), '--browser', '--no-open'], cwd=str(ROOT), env=env,
+proc = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
 url = None
 for _ in range(100):
@@ -277,7 +286,7 @@ async def main():
         setcfg(intro=True, notice_ok='3')
         env2 = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog2), FSN_TEST_NO_LAUNCH='1')
         env2.pop('FSN_INTRO_ASSETS', None)
-        proc2 = subprocess.Popen([sys.executable, '-B', str(ROOT / 'installer.py'), '--browser', '--no-open'], cwd=str(ROOT), env=env2,
+        proc2 = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env2,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
         url2 = None
         for _ in range(100):

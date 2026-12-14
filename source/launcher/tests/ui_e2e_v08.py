@@ -78,8 +78,17 @@ man = json.loads((LC / 'patch_files' / 'manifest.json').read_text(encoding='utf-
 man['media'] = {'base_url': BASE, 'files': [{'name': n, 'size': len(b), 'sha256': hashlib.sha256(b).hexdigest()} for n, b in files.items()]}
 (LC / 'patch_files' / 'manifest.json').write_text(json.dumps(man), encoding='utf-8')
 
+# a second copy for scenario E: its manifest lists the one real clip and the extras (so that nothing is 'missing' and the intro goes straight to the clip)
+LC_E = tmp / 'launcher_e'
+shutil.copytree(LC, LC_E)
+man_e = json.loads((LC_E / 'patch_files' / 'manifest.json').read_text(encoding='utf-8'))
+man_e['media']['files'] = [{'name': 'intro.xp3', 'size': len(real_clip), 'sha256': hashlib.sha256(real_clip).hexdigest()},
+                           {'name': 'launcher_extras.xp3', 'size': len(files['launcher_extras.xp3']), 'sha256': hashlib.sha256(files['launcher_extras.xp3']).hexdigest()}]
+(LC_E / 'patch_files' / 'manifest.json').write_text(json.dumps(man_e), encoding='utf-8')
+
 procs = []
-def start(tag, cfg):
+def start(tag, cfg, lc=None, extra=None):
+    lc = lc or LC
     d = tmp / tag
     game = d / 'Fate／stay night'
     game.mkdir(parents=True); (game / 'Fate.exe').write_bytes(b'MZ')
@@ -88,8 +97,8 @@ def start(tag, cfg):
     (appdata / 'FSN-RO-Patch' / 'config.json').write_text(json.dumps(c), encoding='utf-8')
     prog = d / 'Translation'; prog.mkdir()
     noassets = d / 'noassets'; noassets.mkdir()
-    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_INTRO_ASSETS=str(noassets))
-    p = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
+    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_INTRO_ASSETS=str(noassets), **(extra or {}))
+    p = subprocess.Popen([sys.executable, '-B', str(lc / 'installer.py'), '--browser', '--no-open'], cwd=str(lc), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
     procs.append(p)
     url = None
     for _ in range(100):
@@ -97,7 +106,7 @@ def start(tag, cfg):
         if m: url = m.group(1); break
     assert url, 'server did not start (%s)' % tag
     cf = appdata / 'FSN-RO-Patch' / 'config.json'
-    return {'proc': p, 'url': url, 'prog': prog, 'cfg': lambda: json.loads(cf.read_text(encoding='utf-8')), 'log': appdata / 'FSN-RO-Patch' / 'launcher.log'}
+    return {'proc': p, 'url': url, 'prog': prog, 'media': appdata / 'FSN-RO-Patch' / 'media', 'cfg': lambda: json.loads(cf.read_text(encoding='utf-8')), 'log': appdata / 'FSN-RO-Patch' / 'launcher.log'}
 
 from playwright.async_api import async_playwright
 fails = []
@@ -162,6 +171,7 @@ async def main():
         warn = (await pg.inner_text('#in-media')).lower()
         check('protejate de drepturi de autor' in warn and 'promo' in warn and 'muzic' in warn and 'grafic' in warn, 'A: it warns that clips, music and artwork are copyrighted promo material')
         check(fits(await inside(pg, '#in-media')), 'A: the question card fits the window %s' % await inside(pg, '#in-media'))
+        check(not await pg.is_visible('#md-resume') and not await pg.is_visible('#md-later'), 'A: the first question has no "files are missing" note and no Later button')
         check(not await pg.evaluate("!!(document.activeElement && document.activeElement.closest('#in-media'))"), 'A: nothing on the question is pre-selected')
         await pg.keyboard.press('Enter'); await pg.keyboard.press(' ')
         await pg.wait_for_timeout(500)
@@ -233,10 +243,11 @@ async def main():
         check(await pgd.is_visible('#dlcancel'), 'D: while it downloads the launcher offers to stop it')
         await pgd.wait_for_function("document.querySelector('#dlcancel').hidden", timeout=20000)
         await pgd.wait_for_timeout(500)
-        got = {f.name: f.stat().st_size for f in D['prog'].glob('*.xp3')}
-        check(got == {n: len(bb) for n, bb in files.items()}, 'D: both archives are next to the program with the right size %s' % got)
-        check(not list(D['prog'].glob('*.part')), 'D: no .part left behind')
-        check(all(hashlib.sha256((D['prog'] / n).read_bytes()).hexdigest() == hashlib.sha256(files[n]).hexdigest() for n in files), 'D: the files are identical to the originals')
+        got = {f.name: f.stat().st_size for f in D['media'].glob('*.xp3')}
+        check(got == {n: len(bb) for n, bb in files.items()}, 'D: both archives are in the launcher own folder with the right size %s' % got)
+        check(not list(D['media'].glob('*.part')), 'D: no .part left behind')
+        check(not list(D['prog'].glob('*.xp3')), 'D: and nothing was put next to the program %s' % list(D['prog'].glob('*')))
+        check(all(hashlib.sha256((D['media'] / n).read_bytes()).hexdigest() == hashlib.sha256(files[n]).hexdigest() for n in files), 'D: the files are identical to the originals')
         await pgd.wait_for_function("document.body.classList.contains('art')", timeout=8000)
         await pgd.wait_for_timeout(1200)
         res = await pgd.evaluate("({bg: document.querySelector('.bg').naturalWidth, word: document.querySelector('.l-word').naturalWidth, plain: getComputedStyle(document.querySelector('.l-plain')).display, mute: document.querySelector('#btn-mute').hidden})")
@@ -269,11 +280,11 @@ async def main():
         check(opts[0][0] == 'ro' and not opts[0][1] and len(opts) >= 2 and all(o[1] for o in opts[1:]) and all('curând' in o[2] for o in opts[1:]), 'S: Romanian is the language; the others are listed as "în curând"')
         # delete (two presses), then the switch off / on
         await pgd.click('#st-rm')
-        check('Sigur' in await pgd.inner_text('#st-rm') and list(D['prog'].glob('*.xp3')), 'S: the first press only asks "Sigur?" and deletes nothing')
+        check('Sigur' in await pgd.inner_text('#st-rm') and list(D['media'].glob('*.xp3')), 'S: the first press only asks "Sigur?" and deletes nothing')
         await pgd.click('#st-rm')
         await pgd.wait_for_function("!document.querySelector('#st-rm').classList.contains('sure')", timeout=4000)
         await pgd.wait_for_timeout(600)
-        check(not list(D['prog'].glob('*.xp3')), 'S: the second press deletes the archives')
+        check(not list(D['media'].glob('*.xp3')), 'S: the second press deletes the archives')
         await pgd.wait_for_function("!document.body.classList.contains('art')", timeout=5000)
         check(True, 'S: with the files gone the plain look is back')
         await pgd.wait_for_function("document.querySelectorAll('#dr-anime .dr-ico img').length === 0", timeout=4000)
@@ -293,10 +304,10 @@ async def main():
         await pgd.click('#st-cancel')
         await pgd.wait_for_function("document.querySelector('#st-cancel').hidden", timeout=8000)
         await pgd.wait_for_timeout(400)
-        check(not list(D['prog'].glob('*.part')) or True, 'S: the download can be stopped')
+        check(not list(D['media'].glob('*.part')) or True, 'S: the download can be stopped')
         await pgd.click('#st-dl')                                       # continue where it stopped
         for _ in range(100):
-            got = {f.name: f.stat().st_size for f in D['prog'].glob('*.xp3')}
+            got = {f.name: f.stat().st_size for f in D['media'].glob('*.xp3')}
             if got == {n: len(bb) for n, bb in files.items()}: break
             await asyncio.sleep(0.25)
         await pgd.wait_for_timeout(600)
@@ -345,8 +356,86 @@ async def main():
         await pgd.keyboard.press('Escape')
         await pgd.wait_for_timeout(500)
         await pgd.screenshot(path=str(OUT / 'v10_main.png'))
+        # ============ G: Settings > "Reia de la inceput": the terms and the question come back; nothing that was downloaded is deleted
+        await pgd.click('#btn-settings')
+        await pgd.wait_for_function("!document.querySelector('#settings').hidden", timeout=3000)
+        await pgd.wait_for_timeout(500)
+        check(await pgd.is_visible('#st-reset') and fits(await inside(pgd, '.st-card')), 'G: Settings has the start-over button and the card still fits the window %s' % await inside(pgd, '.st-card'))
+        await pgd.screenshot(path=str(OUT / 'v14_settings_reset.png'))
+        before = sorted(f.name for f in D['media'].glob('*.xp3'))
+        await pgd.click('#st-reset')
+        await wait_phase(pgd, 'notice', 8000)
+        await pgd.wait_for_timeout(600)
+        c = D['cfg']()
+        check('notice_ok' not in c and 'media' not in c and c.get('music_volume') == 35, 'G: the choices are cleared, the volume stays %s' % {k: c.get(k) for k in ('notice_ok', 'media', 'music_volume')})
+        check(await pgd.evaluate("document.querySelector('#settings').hidden") and await pgd.is_visible('#in-reject') and 'Confirm' in await pgd.inner_text('#in-ok'), 'G: Settings closed and the terms are asked again with Confirm / Reject')
+        check(sorted(f.name for f in D['media'].glob('*.xp3')) == before and before, 'G: the downloaded files are still there')
+        await pgd.wait_for_function("!document.body.classList.contains('art')", timeout=6000)
+        check(True, 'G: without the permission the plain look is back at once')
+        await pgd.click('#in-ok')
+        await wait_phase(pgd, 'media', 4000)
+        await pgd.wait_for_function("!document.querySelector('#md-allow').disabled", timeout=6000)
+        check(not await pgd.is_visible('#md-resume') and not await pgd.is_visible('#md-later') and (await pgd.inner_text('#md-allow')) == 'Permit', 'G: then the normal question (the files are already here, so just "Permit")')
+        await pgd.click('#md-allow')
+        await wait_gone(pgd, 6000)
+        await pgd.wait_for_function("document.body.classList.contains('art')", timeout=8000)
+        check(D['cfg']().get('media') == 'on', 'G: allowing again brings the artwork back without a new download')
+        # taking the permission back deletes the downloaded files: the switch needs a second flip (an accidental click must not delete 1.9 GB)
+        await pgd.click('#btn-settings')
+        await pgd.wait_for_function("!document.querySelector('#settings').hidden", timeout=3000)
+        await pgd.wait_for_timeout(500)
+        await pgd.click('.st-switch')
+        await pgd.wait_for_timeout(600)
+        check(await pgd.is_checked('#st-media-on') and D['cfg']().get('media') == 'on' and list(D['media'].glob('*.xp3')) and 'încă o dată' in await pgd.inner_text('#st-media-info'),
+              'G: the first flip of the switch only warns that the files will be deleted: %r' % (await pgd.inner_text('#st-media-info')).replace('\n', ' ')[:90])
+        await pgd.click('.st-switch')
+        await pgd.wait_for_timeout(900)
+        check(D['cfg']().get('media') == 'off' and not await pgd.is_checked('#st-media-on') and not list(D['media'].glob('*.xp3')), 'G: the second flip takes the permission back and deletes the downloaded files')
+        check('am șters' in (await pgd.inner_text('#st-media-info')).lower() or 'șters' in await pgd.inner_text('#st-media-info'), 'G: and says so: %r' % (await pgd.inner_text('#st-media-info')).replace('\n', ' ')[:90])
+        await pgd.wait_for_function("!document.body.classList.contains('art')", timeout=5000)
+        check(True, 'G: the plain look is back')
+        await pgd.click('#st-done')
+
+        # ============ F: allowed before, but the files are not here (a reinstall): the question comes back with a note and a Later button
+        F = start('F', {'notice_ok': '3', 'media': 'on', 'intro': False})
+        pgf = await ctx.new_page(); watch(pgf)
+        n0 = len(H.hits)
+        await pgf.goto(F['url'])
+        await wait_phase(pgf, 'media', 8000)
+        await pgf.wait_for_function("!document.querySelector('#md-allow').disabled", timeout=6000)
+        await pgf.wait_for_timeout(400)
+        await pgf.screenshot(path=str(OUT / 'v13_resume.png'))
+        check(await pgf.is_visible('#md-resume') and await pgf.is_visible('#md-later') and 'lipsesc' in await pgf.inner_text('#md-resume'), 'F: allowed but missing: the note and the Later button are shown')
+        check(fits(await inside(pgf, '#in-media')), 'F: the card fits the window %s' % await inside(pgf, '#in-media'))
+        facts = await pgf.inner_text('#md-facts')
+        check('FSN-RO-Patch' in facts and 'media' in facts, 'F: it shows where the files will go (the launcher folder, not the program folder): %r' % facts.replace('\n', ' | ')[-90:])
+        await pgf.click('#md-later')
+        await wait_gone(pgf, 4000)
+        check(F['cfg']().get('media') == 'on' and len(H.hits) == n0 and not list(F['media'].glob('*')), 'F: Later keeps the permission and downloads nothing')
+        try:
+            await pgf.wait_for_function("document.querySelector('#msg').textContent.includes('permise')", timeout=6000)
+        except Exception:
+            pass
+        check('permise' in await pgf.inner_text('#msg') and 'Am găsit jocul' in await pgf.inner_text('#msg'), 'F: the launcher keeps its "what to install" message and adds how to get the files later: %r' % (await pgf.inner_text('#msg')).replace('\n', ' ')[-90:])
+        await pgf.reload()
+        await wait_phase(pgf, 'media', 8000)
+        check(await pgf.is_visible('#md-resume'), 'F: at the next start it asks again')
+        await pgf.wait_for_function("!document.querySelector('#md-allow').disabled", timeout=6000)
+        await pgf.click('#md-allow')
+        await wait_gone(pgf, 6000)
+        got = {}
+        for _ in range(120):
+            got = {f.name: f.stat().st_size for f in F['media'].glob('*.xp3')}
+            if got == {n: len(bb) for n, bb in files.items()}: break
+            await asyncio.sleep(0.25)
+        check(got == {n: len(bb) for n, bb in files.items()} and not list(F['prog'].glob('*.xp3')), 'F: "Permit si descarc" downloads everything into the launcher folder %s' % got)
+        await pgf.wait_for_function("document.body.classList.contains('art')", timeout=8000)
+        await pgf.reload()
+        await pgf.wait_for_timeout(2500)
+        check(not await shown(pgf), 'F: with the files in place it does not ask any more')
+        await pgf.close()
         # ============ E: the intro with a real clip: the track must not run on behind it, it starts from its beginning when the intro ends
-        E = start('E', {'notice_ok': '3', 'media': 'on'})
+        E = start('E', {'notice_ok': '3', 'media': 'on'}, LC_E)
         (E['prog'] / 'intro.xp3').write_bytes(real_clip)
         (E['prog'] / 'launcher_extras.xp3').write_bytes(files['launcher_extras.xp3'])
         pge = await ctx.new_page(); watch(pge)
@@ -374,6 +463,49 @@ async def main():
         await pge.wait_for_timeout(2000)
         check((await pge.evaluate("__fsnTrack().gain")) > 0.3, 'E: and fades in')
         check(not [e for e in errs if 'favicon' not in e and '404' not in e and 'Failed to load resource' not in e], 'no page errors: %s' % errs[:3])
+        # ============ H: the .exe was deleted and downloaded again (a new copy): the terms and the question come back, as at a first install
+        Hh = start('H', {'notice_ok': '3', 'media': 'off', 'music_volume': 35, 'install_stamp': 'old-copy'}, extra={'FSN_TEST_STAMP': 'new-copy'})
+        pgh = await ctx.new_page(); watch(pgh)
+        await pgh.goto(Hh['url'])
+        await wait_phase(pgh, 'notice', 8000)
+        c = Hh['cfg']()
+        check(await pgh.is_visible('#in-reject') and 'Confirm' in await pgh.inner_text('#in-ok'), 'H: a new copy of the program: the terms are asked again with Confirm / Reject')
+        check('notice_ok' not in c and 'media' not in c and c.get('music_volume') == 35 and c.get('install_stamp') == 'new-copy', 'H: the old answers are gone, the volume stays, the new copy is remembered %s' % {k: c.get(k) for k in ('notice_ok', 'media', 'music_volume', 'install_stamp')})
+        await pgh.click('#in-ok')
+        await wait_phase(pgh, 'media', 4000)
+        check(await pgh.is_visible('#md-allow') and await pgh.is_visible('#md-deny'), 'H: and then the question about the clips, music and artwork')
+        # the same copy again (a plain restart): nothing is asked twice once it was answered
+        await pgh.click('#md-deny')
+        await wait_gone(pgh, 4000)
+        Hh['proc'].terminate(); Hh['proc'].wait(timeout=10)
+        Hh2 = start('H2', {'notice_ok': '3', 'media': 'off', 'intro': False, 'install_stamp': 'same-copy'}, extra={'FSN_TEST_STAMP': 'same-copy'})
+        pgh2 = await ctx.new_page(); watch(pgh2)
+        await pgh2.goto(Hh2['url'])
+        await pgh2.wait_for_timeout(2500)
+        check(not await shown(pgh2) and Hh2['cfg']().get('media') == 'off', 'H: the same copy at the next start: nothing is asked again')
+        # ============ K: a new copy of the program finds the files of the earlier install: the answers come back, and "Nu permit" deletes those files
+        K = start('K', {'notice_ok': '3', 'media': 'on', 'intro': False, 'install_stamp': 'old-copy'}, extra={'FSN_TEST_STAMP': 'new-copy'})
+        K['media'].mkdir(parents=True, exist_ok=True)
+        for n, bb in files.items(): (K['media'] / n).write_bytes(bb)
+        pgk = await ctx.new_page(); watch(pgk)
+        await pgk.goto(K['url'])
+        await wait_phase(pgk, 'notice', 8000)
+        await pgk.click('#in-ok')
+        await wait_phase(pgk, 'media', 4000)
+        await pgk.wait_for_function("!document.querySelector('#md-deny').disabled", timeout=6000)
+        await pgk.wait_for_timeout(500)
+        txt = await pgk.inner_text('#in-media')
+        check('se șterg' in txt and not await pgk.is_visible('#md-resume'), 'K: the question says that the files downloaded earlier are deleted when the answer is no')
+        await pgk.screenshot(path=str(OUT / 'v15_new_copy_question.png'))
+        check(len(list(K['media'].glob('*.xp3'))) == len(files), 'K: until the person answers the files are still there (and not used)')
+        await pgk.click('#md-deny')
+        await wait_gone(pgk, 4000)
+        check(K['cfg']().get('media') == 'off' and not list(K['media'].glob('*.xp3')), 'K: "Nu permit" deletes them')
+        try:
+            await pgk.wait_for_function("document.querySelector('#msg').textContent.includes('am șters')", timeout=6000)
+        except Exception:
+            pass
+        check('am șters' in await pgk.inner_text('#msg'), 'K: and the launcher says so')
         await b.close()
     for pr in procs:
         if pr.poll() is None: pr.terminate()

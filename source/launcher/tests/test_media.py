@@ -14,6 +14,11 @@ import installer as I
 import pack_intro as PI
 
 
+def ls(p):
+    """Sorted names in a folder ([] when there is no such folder)."""
+    return sorted(os.listdir(p)) if Path(p).is_dir() else []
+
+
 class Srv:
     """A tiny download server. mode: range (normal), norange (ignores Range: sends all), cut (the first request breaks off half way),
     slow (small pieces with pauses), 404."""
@@ -117,6 +122,7 @@ class MediaTests(unittest.TestCase):
         self.names = sorted(self.arch)[:2]
         self.prog = self.d / 'prog'
         self.prog.mkdir()
+        self.med = self.d / 'media'                                # where the launcher puts what it downloads (made when the download starts)
         self.srv = Srv({'/' + n: self.arch[n] for n in self.names})
         os.environ['FSN_PROGRAM_DIR'] = str(self.prog)
         os.environ['FSN_INTRO_ASSETS'] = str(self.d / 'noassets')
@@ -188,7 +194,32 @@ class MediaTests(unittest.TestCase):
         self.assertTrue(self.core.media_deny())
         self.assertEqual(self.core.load_config()['media'], 'off')
         self.assertEqual(self.core.intro_videos(), [])
-        self.assertEqual(sorted(os.listdir(self.prog)), sorted(self.names))               # denying never deletes anything
+        self.assertEqual(sorted(os.listdir(self.prog)), sorted(self.names))               # a copy that lies next to the program is never deleted (it may be the author's own)
+
+    def test_denying_deletes_what_was_downloaded(self):
+        self.assertTrue(self.core.media_allow()['started']); self.assertTrue(self.wait_done()['ok'])
+        self.assertEqual(sorted(ls(self.med)), sorted(self.names))
+        (self.med / (self.names[0] + '.part')).write_bytes(b'x')
+        (self.med / 'notes.txt').write_bytes(b'mine')                                      # not ours: stays
+        r = self.core.media_deny()
+        self.assertTrue(r['ok']); self.assertEqual(sorted(r['removed']), sorted(self.names + [self.names[0] + '.part']))
+        self.assertEqual(ls(self.med), ['notes.txt'])
+        self.assertEqual(self.core.load_config()['media'], 'off')
+        self.assertFalse(self.core.media_state()['removable'])
+        self.assertEqual(self.core.intro_videos(), [])
+        # asking again later downloads again (nothing is left over)
+        self.assertTrue(self.core.media_allow()['started']); self.wait_done_count(2)
+        self.assertEqual(sorted(f for f in ls(self.med) if f.endswith('.xp3')), sorted(self.names))
+
+    def test_a_new_answer_of_no_deletes_files_left_by_an_earlier_install(self):
+        # the files are in the launcher's folder from the earlier copy; the answers were cleared (a new copy) and the person says "Nu permit"
+        self.med.mkdir(exist_ok=True)
+        for n in self.names: (self.med / n).write_bytes(self.arch[n])
+        self.assertTrue(self.core.media_state()['removable'])
+        self.assertEqual(self.core.media_state()['choice'], 'ask')
+        r = self.core.media_deny()
+        self.assertEqual(sorted(r['removed']), sorted(self.names))
+        self.assertEqual([f for f in ls(self.med) if f.endswith('.xp3')], [])
 
     # ---- state: sizes, free space
     def test_state_shows_size_and_free_space(self):
@@ -197,8 +228,9 @@ class MediaTests(unittest.TestCase):
         self.assertEqual((st['choice'], st['configured'], st['total'], st['need'], st['ready']), ('ask', True, total, total, False))
         self.assertEqual([f['name'] for f in st['files']], self.names)
         self.assertTrue(st['enough'] and st['free'] and st['free_h'])
-        self.assertEqual(st['dir'], str(self.prog))
-        (self.prog / (self.names[0] + '.part')).write_bytes(self.arch[self.names[0]][:1000])
+        self.assertEqual(st['dir'], str(self.med))
+        self.med.mkdir(exist_ok=True)
+        (self.med / (self.names[0] + '.part')).write_bytes(self.arch[self.names[0]][:1000])
         st = self.core.media_state()
         self.assertEqual(st['need'], total - 1000)                                         # a half-finished file counts as already downloaded
         self.assertEqual(st['files'][0]['partial'], 1000)
@@ -232,8 +264,8 @@ class MediaTests(unittest.TestCase):
         ev = self.wait_done()
         self.assertTrue(ev['ok'], ev)
         for n in self.names:
-            self.assertEqual((self.prog / n).read_bytes(), self.arch[n])
-        self.assertEqual([f for f in os.listdir(self.prog) if f.endswith('.part')], [])
+            self.assertEqual((self.med / n).read_bytes(), self.arch[n])
+        self.assertEqual([f for f in ls(self.med) if f.endswith('.part')], [])
         st = self.core.media_state()
         self.assertTrue(st['ready']); self.assertEqual(st['need'], 0)
         self.assertEqual(self.core.load_config()['media'], 'on')
@@ -256,23 +288,25 @@ class MediaTests(unittest.TestCase):
         self.assertTrue(ranges[1] and re.fullmatch(r'bytes=\d+-', ranges[1]), ranges)       # the second try asked only for the rest
         self.assertGreater(int(ranges[1][6:-1]), 0)
         for n in self.names:
-            self.assertEqual((self.prog / n).read_bytes(), self.arch[n])
+            self.assertEqual((self.med / n).read_bytes(), self.arch[n])
 
     def test_download_continues_an_old_part_file(self):
         n = self.names[0]
-        (self.prog / (n + '.part')).write_bytes(self.arch[n][:5000])
+        self.med.mkdir(exist_ok=True)
+        (self.med / (n + '.part')).write_bytes(self.arch[n][:5000])
         self.assertTrue(self.core.media_allow()['started'])
         self.assertTrue(self.wait_done()['ok'])
         self.assertIn(('/' + n, 'bytes=5000-'), self.srv.log)
-        self.assertEqual((self.prog / n).read_bytes(), self.arch[n])
+        self.assertEqual((self.med / n).read_bytes(), self.arch[n])
 
     def test_server_without_range_sends_everything_again(self):
         n = self.names[0]
         self.srv.mode = 'norange'
-        (self.prog / (n + '.part')).write_bytes(self.arch[n][:5000])
+        self.med.mkdir(exist_ok=True)
+        (self.med / (n + '.part')).write_bytes(self.arch[n][:5000])
         self.assertTrue(self.core.media_allow()['started'])
         self.assertTrue(self.wait_done()['ok'])
-        self.assertEqual((self.prog / n).read_bytes(), self.arch[n])                      # the old piece was not glued to a full copy
+        self.assertEqual((self.med / n).read_bytes(), self.arch[n])                      # the old piece was not glued to a full copy
 
     def test_second_address_is_used_when_the_first_fails(self):
         files = [{'name': n, 'size': len(self.arch[n]), 'urls': [self.srv.base + '/missing/' + n, self.srv.base + '/' + n]} for n in self.names]
@@ -280,7 +314,7 @@ class MediaTests(unittest.TestCase):
         core.media_retry_wait = 0
         self.assertTrue(core.media_allow()['started'])
         self.assertTrue(self.wait_done(core)['ok'])
-        self.assertEqual((self.prog / self.names[1]).read_bytes(), self.arch[self.names[1]])
+        self.assertEqual((self.med / self.names[1]).read_bytes(), self.arch[self.names[1]])
 
     def test_all_addresses_fail(self):
         self.srv.mode = '404'
@@ -289,7 +323,7 @@ class MediaTests(unittest.TestCase):
         self.assertFalse(ev['ok'])
         self.assertIn('404', ev['error']); self.assertIn(self.names[0], ev['error'])
         self.assertIn('nu este publicat', ev['error']); self.assertNotIn('Verifică internetul', ev['error'])       # not the internet's fault: say so
-        self.assertEqual([f for f in os.listdir(self.prog)], [])
+        self.assertEqual([f for f in ls(self.med)], [])
         self.assertFalse(self.core.media_busy)
         self.assertEqual(self.core.load_config()['media'], 'on')                          # the choice stays; the settings offer to try again
         self.srv.mode = 'range'
@@ -320,7 +354,7 @@ class MediaTests(unittest.TestCase):
         ev = self.wait_done(core)
         self.assertTrue(ev['ok'], ev)
         for n in self.names:
-            self.assertEqual((self.prog / n).read_bytes(), self.arch[n])
+            self.assertEqual((self.med / n).read_bytes(), self.arch[n])
         self.assertEqual(core._tls_pref, 1)                            # and the list that worked is the first one next time
 
     def test_no_list_knows_the_certificate_so_the_message_says_so(self):
@@ -333,7 +367,7 @@ class MediaTests(unittest.TestCase):
         self.assertIn('issuer', ev['error'])                           # the technical reason is there, for the person who helps
         self.assertNotIn('Verifică internetul', ev['error'])
         self.assertEqual(self.srv.log, [])                             # nothing was sent to the server
-        self.assertEqual(os.listdir(self.prog), [])
+        self.assertEqual(ls(self.med), [])
         self.assertFalse(core.media_busy)
 
     def test_certificate_problem_is_not_retried_and_the_next_address_is_tried(self):
@@ -368,13 +402,13 @@ class MediaTests(unittest.TestCase):
         self.assertTrue(self.core.media_allow()['started'])
         ev = self.wait_done()
         self.assertFalse(ev['ok']); self.assertIn('verificare', ev['error']); self.assertIn('suma de control', ev['error'])
-        self.assertFalse((self.prog / n).exists()); self.assertFalse((self.prog / (n + '.part')).exists())
+        self.assertFalse((self.med / n).exists()); self.assertFalse((self.med / (n + '.part')).exists())
         # a file of the wrong size
         self.srv.files['/' + n] = self.arch[n] + b'extra'
         self.assertTrue(self.core.media_allow()['started'])
         self.wait_done_count(2)                                                           # the second end, not the first one that is still in the list
         ev = [e for e in self.core.events.since(0) if e['kind'] == 'done' and e.get('job') == 'media'][-1]
-        self.assertFalse(ev['ok']); self.assertFalse((self.prog / n).exists())
+        self.assertFalse(ev['ok']); self.assertFalse((self.med / n).exists())
         # no checksum in the manifest: size and a readable XP3 index still have to match
         files = [{'name': n, 'size': len(self.arch[n])}]
         self.srv.files['/' + n] = b'N' * len(self.arch[n])
@@ -382,7 +416,7 @@ class MediaTests(unittest.TestCase):
         self.assertTrue(core.media_allow()['started'])
         ev = self.wait_done(core)
         self.assertFalse(ev['ok']); self.assertIn('arhivă', ev['error'])
-        self.assertFalse((self.prog / n).exists())
+        self.assertFalse((self.med / n).exists())
 
     def test_not_enough_space_means_no_download(self):
         orig = I.drive_info
@@ -406,14 +440,14 @@ class MediaTests(unittest.TestCase):
         ev = self.wait_done()
         self.assertFalse(ev['ok']); self.assertIn('oprită', ev['error'])
         self.assertFalse(self.core.media_busy)
-        self.assertTrue(any(f.endswith('.part') for f in os.listdir(self.prog)))          # the half is kept for the next try
-        self.assertFalse((self.prog / self.names[0]).exists())
+        self.assertTrue(any(f.endswith('.part') for f in ls(self.med)))          # the half is kept for the next try
+        self.assertFalse((self.med / self.names[0]).exists())
         self.srv.mode = 'range'
         self.assertTrue(self.core.media_allow()['started'])                               # the next press goes on (the cancel flag is cleared)
         self.assertTrue([e for e in self.core.events.since(0) if e.get('job') == 'media'])
         self.wait_done_count(2)
         for n in self.names:
-            self.assertEqual((self.prog / n).read_bytes(), self.arch[n])
+            self.assertEqual((self.med / n).read_bytes(), self.arch[n])
 
     def wait_done_count(self, k, timeout=20):
         t = time.time()
@@ -427,11 +461,13 @@ class MediaTests(unittest.TestCase):
         self.srv.mode = 'slow'
         self.assertTrue(self.core.media_allow()['started'])
         time.sleep(0.1)
-        self.assertTrue(self.core.media_deny())
+        r = self.core.media_deny()
+        self.assertTrue(r['ok'])
         ev = self.wait_done()
         self.assertFalse(ev['ok'])
         self.assertEqual(self.core.load_config()['media'], 'off')
         self.assertEqual(self.core.intro_videos(), [])
+        self.assertEqual([f for f in ls(self.med) if f.endswith(('.xp3', '.part'))], [])   # what the stopped download had written goes too
 
     def test_only_https_is_accepted(self):
         for url in ('http://example.com/intro.xp3', 'ftp://example.com/intro.xp3', 'file:///etc/passwd', 'https:///nohost', 'javascript:alert(1)'):
@@ -444,7 +480,7 @@ class MediaTests(unittest.TestCase):
         self.assertTrue(core.media_allow()['started'])
         ev = self.wait_done(core)
         self.assertFalse(ev['ok']); self.assertIn('https', ev['error'])
-        self.assertEqual(os.listdir(self.prog), [])
+        self.assertEqual(ls(self.med), [])
 
     def test_a_redirect_to_plain_http_is_refused(self):
         class R(http.server.BaseHTTPRequestHandler):
@@ -462,32 +498,152 @@ class MediaTests(unittest.TestCase):
         finally:
             httpd.shutdown(); httpd.server_close()
 
-    def test_the_program_folder_cannot_be_written(self):
-        """No write permission next to the program: the clips go to the profile and are found there."""
-        real = os.access
-        os.access = lambda p, mode, *a, **k: False if str(p) == str(self.prog) else real(p, mode, *a, **k)
+    def test_the_launchers_folder_cannot_be_written(self):
+        """No write permission for the launcher's folder in the profile: the files go next to the program instead (and are found there)."""
+        real = I.Core.__dict__['_can_write_into']                                        # the staticmethod object itself, to put it back
+        I.Core._can_write_into = staticmethod(lambda d: False)
         try:
-            self.assertEqual(self.core.media_dir(), self.d / 'media')
+            self.assertEqual(self.core.media_dir(), self.prog)
             self.assertTrue(self.core.media_allow()['started'])
             self.assertTrue(self.wait_done()['ok'])
         finally:
-            os.access = real
-        self.assertEqual((self.d / 'media' / self.names[0]).read_bytes(), self.arch[self.names[0]])
-        self.assertEqual(os.listdir(self.prog), [])
-        self.assertTrue(self.core.media_state()['ready'])                                 # found in the profile folder
+            I.Core._can_write_into = real
+        self.assertEqual((self.prog / self.names[0]).read_bytes(), self.arch[self.names[0]])
+        self.assertEqual(ls(self.med), [])
+        self.assertTrue(self.core.media_state()['ready'])
         self.assertEqual(len(self.core.intro_videos()), 2)
+
+    def test_downloads_go_to_the_launchers_folder_not_next_to_the_program(self):
+        self.assertEqual(self.core.media_dir(), self.med)
+        self.assertEqual(self.core.media_state()['dir'], str(self.med))
+        self.assertFalse(self.med.exists())                                               # looking does not make the folder
+        self.assertTrue(self.core.media_allow()['started']); self.assertTrue(self.wait_done()['ok'])
+        self.assertEqual(ls(self.prog), [])                                               # nothing was put next to the program
+        self.assertEqual(sorted(ls(self.med)), sorted(self.names))
+
+    def test_the_folder_in_the_profile_is_the_local_one(self):
+        """Normal run (config in the usual place): %LOCALAPPDATA%\\FSN-RO-Patch\\media, which is not synced like Roaming or Documents."""
+        old = {k: os.environ.get(k) for k in ('LOCALAPPDATA', 'APPDATA', 'FSN_MEDIA_DIR')}
+        os.environ['LOCALAPPDATA'] = str(self.d / 'local'); os.environ['APPDATA'] = str(self.d / 'roaming'); os.environ.pop('FSN_MEDIA_DIR', None)
+        try:
+            c = I.Core(patch=self.d / 'patch')
+            self.assertEqual(c.media_home(), self.d / 'local' / 'FSN-RO-Patch' / 'media')
+            self.assertEqual(c.media_dirs()[0], c.media_home()); self.assertEqual(c.media_dirs()[-1], self.prog)
+            self.assertIn(self.d / 'roaming' / 'FSN-RO-Patch' / 'media', c.media_dirs())      # what an earlier version may have left there is still found
+            os.environ['FSN_MEDIA_DIR'] = str(self.d / 'elsewhere')
+            self.assertEqual(c.media_home(), self.d / 'elsewhere')
+        finally:
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_files_that_lie_next_to_the_program_are_used_but_never_deleted(self):
+        for n in self.names:
+            (self.prog / n).write_bytes(self.arch[n])
+        st = self.core.media_state()
+        self.assertTrue(st['ready']); self.assertFalse(st['removable'])                   # nothing the launcher may delete
+        r = self.core.media_remove()
+        self.assertTrue(r['ok']); self.assertEqual(r['removed'], [])
+        self.assertEqual(sorted(ls(self.prog)), sorted(self.names))                       # the author's own files are safe
+
+    def test_allowed_but_missing_asks_again(self):
+        self.assertFalse(self.core.media_state()['missing'])                              # never asked: that is the normal question, not this one
+        self.assertFalse(self.core.intro_state()['media_missing'])
+        self.core.save_config(media='on')
+        st = self.core.media_state()
+        self.assertTrue(st['missing']); self.assertTrue(self.core.intro_state()['media_missing'])
+        self.assertTrue(self.core.media_allow()['started']); self.assertTrue(self.wait_done()['ok'])
+        self.assertFalse(self.core.media_state()['missing']); self.assertFalse(self.core.intro_state()['media_missing'])
+        self.core.save_config(media='off')
+        self.core.media_remove()
+        self.assertFalse(self.core.media_state()['missing'])                              # said no: nothing to ask
+
+    def test_start_over_shows_the_terms_and_the_question_again(self):
+        self.core.save_config(notice_ok=I.NOTICE_VERSION, media='on', music_volume=40, intro_last='x.mp4')
+        self.assertTrue(self.core.intro_state()['notice_ok'])
+        r = self.core.reset_choices()
+        self.assertTrue(r['ok'])
+        cfg = self.core.load_config()
+        self.assertNotIn('notice_ok', cfg); self.assertNotIn('media', cfg); self.assertEqual(cfg['music_volume'], 40)   # the rest stays
+        s = self.core.intro_state()
+        self.assertFalse(s['notice_ok']); self.assertEqual(s['media'], 'ask')
+        self.assertEqual(I.Api(self.core).reset_choices(), {'ok': True, 'error': ''})
+        # files that were downloaded stay
+        self.assertTrue(self.core.media_allow()['started']); self.assertTrue(self.wait_done()['ok'])
+        self.core.reset_choices()
+        self.assertEqual(sorted(ls(self.med)), sorted(self.names))
+
+    # ---- a new copy of the program (the .exe deleted and downloaded again) asks everything again
+    def _with_stamp(self, stamp, updated=False):
+        old = {k: os.environ.get(k) for k in ('FSN_TEST_STAMP', 'FSN_UPDATED')}
+        def restore():
+            for k, v in old.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
+        self.addCleanup(restore)
+        if stamp is None: os.environ.pop('FSN_TEST_STAMP', None)
+        else: os.environ['FSN_TEST_STAMP'] = stamp
+        if updated: os.environ['FSN_UPDATED'] = '1'
+        else: os.environ.pop('FSN_UPDATED', None)
+
+    def test_a_new_copy_of_the_program_asks_the_terms_and_the_question_again(self):
+        self.core.save_config(notice_ok=I.NOTICE_VERSION, media='on', music_volume=40, intro_last='x.mp4', lang='ro')
+        # the first run of a program with this check: nothing to compare with, so nothing is cleared, only the stamp is written
+        self._with_stamp('copy-1')
+        self.assertFalse(self.core.check_fresh_install())
+        cfg = self.core.load_config()
+        self.assertEqual(cfg['install_stamp'], 'copy-1'); self.assertEqual(cfg['media'], 'on'); self.assertEqual(cfg['notice_ok'], I.NOTICE_VERSION)
+        # the same copy again: nothing happens
+        self.assertFalse(self.core.check_fresh_install())
+        self.assertEqual(self.core.load_config()['media'], 'on')
+        # a new copy (deleted and downloaded again, or put somewhere else): the terms and the question come back, the rest stays
+        self._with_stamp('copy-2')
+        self.assertTrue(self.core.check_fresh_install())
+        cfg = self.core.load_config()
+        self.assertEqual(cfg['install_stamp'], 'copy-2')
+        for k in ('notice_ok', 'media', 'intro_last'): self.assertNotIn(k, cfg)
+        self.assertEqual(cfg['music_volume'], 40); self.assertEqual(cfg['lang'], 'ro')
+        s = self.core.intro_state()
+        self.assertFalse(s['notice_ok']); self.assertEqual(s['media'], 'ask')
+        # and it asks only once for this copy
+        self.core.save_config(notice_ok=I.NOTICE_VERSION, media='off')
+        self.assertFalse(self.core.check_fresh_install())
+        self.assertEqual(self.core.load_config()['media'], 'off')
+
+    def test_the_updater_keeps_the_answers(self):
+        self.core.save_config(notice_ok=I.NOTICE_VERSION, media='on')
+        self._with_stamp('old-exe'); self.core.check_fresh_install()
+        self._with_stamp('new-exe', updated=True)                  # the updater starts the new copy with FSN_UPDATED=1
+        self.assertFalse(self.core.check_fresh_install())
+        cfg = self.core.load_config()
+        self.assertEqual(cfg['install_stamp'], 'new-exe'); self.assertEqual(cfg['media'], 'on'); self.assertEqual(cfg['notice_ok'], I.NOTICE_VERSION)
+        self.assertNotIn('FSN_UPDATED', os.environ)               # used up: a later start of the same copy is not special
+        self._with_stamp('third-exe')
+        self.assertTrue(self.core.check_fresh_install())
+
+    def test_running_from_the_sources_never_clears_anything(self):
+        self.core.save_config(notice_ok=I.NOTICE_VERSION, media='on')
+        self._with_stamp(None)
+        self.assertEqual(self.core.install_stamp(), '')            # not frozen: no stamp
+        self.assertFalse(self.core.check_fresh_install())
+        cfg = self.core.load_config()
+        self.assertEqual(cfg['media'], 'on'); self.assertNotIn('install_stamp', cfg)
 
     # ---- remove
     def test_remove_deletes_only_the_listed_archives(self):
+        self.med.mkdir()
         for n in self.names:
-            (self.prog / n).write_bytes(self.arch[n])
-        (self.prog / (self.names[0] + '.part')).write_bytes(b'x')
+            (self.med / n).write_bytes(self.arch[n])
+        (self.med / (self.names[0] + '.part')).write_bytes(b'x')
         for keep in ('intro3.xp3', 'notes.txt', 'Fate.exe', 'my intro.mp4'):
-            (self.prog / keep).write_bytes(b'mine')
+            (self.med / keep).write_bytes(b'mine')
+        (self.prog / 'intro.xp3').write_bytes(b'a copy next to the program')              # never touched
+        self.assertTrue(self.core.media_state()['removable'])
         r = self.core.media_remove()
         self.assertTrue(r['ok']); self.assertEqual(sorted(r['removed']), sorted(self.names + [self.names[0] + '.part']))
-        self.assertEqual(sorted(os.listdir(self.prog)), ['Fate.exe', 'intro3.xp3', 'my intro.mp4', 'notes.txt'])
+        self.assertEqual(ls(self.med), ['Fate.exe', 'intro3.xp3', 'my intro.mp4', 'notes.txt'])
+        self.assertEqual(ls(self.prog), ['intro.xp3'])
         self.assertEqual(self.core.media_remove(), {'ok': True, 'removed': [], 'error': ''})
+        (self.prog / 'intro.xp3').unlink()
         st = self.core.media_state()
         self.assertFalse(st['ready']); self.assertEqual(st['need'], sum(len(self.arch[n]) for n in self.names))
 

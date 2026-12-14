@@ -122,6 +122,26 @@ class _SafeRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def github_repo(base_url):
+    """('owner', 'repo') from a GitHub release address like https://github.com/owner/repo/releases/download/tag/, else None."""
+    m = re.match(r'^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases/', str(base_url or ''))
+    return (m.group(1), m.group(2)) if m else None
+
+
+def check_update_url(url, repo, api=False):
+    """The only addresses the update check may use: the GitHub API (for the release list) and the files of that repository's releases.
+    (The loopback address is allowed when the tests set FSN_TEST_UPDATE_API.)"""
+    u = urllib.parse.urlsplit(str(url))
+    host = (u.hostname or '').lower()
+    if os.environ.get('FSN_TEST_UPDATE_API') and host in LOOPBACK and u.scheme in ('http', 'https'):
+        return
+    if u.scheme == 'https' and api and host == 'api.github.com':
+        return
+    if u.scheme == 'https' and not api and host == 'github.com' and repo and u.path.startswith('/%s/%s/releases/download/' % repo):
+        return
+    raise MediaFatal('adresă de actualizare nepermisă')
+
+
 class CertRejected(Exception):
     """No list of trusted certificates that this program knows accepts the server's certificate."""
 
@@ -608,6 +628,11 @@ class Core:
         self.media_retry_wait = 2.0     # seconds between two attempts of one download (the tests set it to 0)
         self.opened_links = []          # what open_link opened (kept for the tests; FSN_TEST_NO_LAUNCH only records)
         self._dcache = {}               # difference files: header by (path, size, mtime); installed archives: verdict by (path, size, mtime)
+        self._update = {'state': 'idle'}  # what the last look at GitHub found (update_check); keys starting with _ never go to the page
+        self.update_busy = False
+        self.update_wait = 3.0          # seconds the new program must stay up before the old one is let go (the tests make it short)
+        self.exe_magic = b'MZ'          # a Windows program starts with these two letters (the tests change it)
+        self.launched = []              # the new programs that were started (kept for the tests)
 
     # ---- data shipped with the program
     def _load_manifest(self):
@@ -823,7 +848,7 @@ class Core:
                 except OSError:
                     continue
                 add(label + n, IntroClip(p, 0, size, n), key)
-        for d, label in ((pdir, ''), (adir, 'packed/'), (self.config_path.parent / 'media', 'media/')):
+        for d, label in [(pdir, ''), (adir, 'packed/')] + [(m, 'media/') for m in self.media_dirs()[:-1]]:
             try:
                 names = sorted(os.listdir(d), key=str.lower)
             except OSError:
@@ -893,6 +918,7 @@ class Core:
         lg = self.intro_media('logo')
         return {'enabled': bool(cfg.get('intro', True)), 'notice_ok': cfg.get('notice_ok') == NOTICE_VERSION,
                 'media': cfg.get('media') if cfg.get('media') in ('on', 'off') else 'ask',
+                'media_missing': bool(self.media_state()['missing']),
                 'video': bool(vids), 'video_name': vids[0] if vids else '', 'videos': vids,
                 'logo': bool(lg), 'logo_name': lg.name if lg else ''}
 
@@ -992,19 +1018,45 @@ class Core:
             pass
         return {'art': (HERE / 'assets' / 'img' / 'bg.jpg').is_file(), 'v': 1, 'links': self.link_art()}
 
+    def media_home(self):
+        """The folder the optional files (clips, artwork, music) are downloaded to: %LOCALAPPDATA%\\FSN-RO-Patch\\media (a folder of the launcher in the
+        person's profile, not synced to the cloud and not next to the program). FSN_MEDIA_DIR is for the tests; a launcher with a
+        config file of its own (the tests) keeps it next to that file."""
+        env = os.environ.get('FSN_MEDIA_DIR')
+        if env:
+            return Path(env)
+        local = os.environ.get('LOCALAPPDATA')
+        if local and self.config_path.parent == config_dir():
+            return Path(local) / APP_DIR / 'media'
+        return self.config_path.parent / 'media'
+
     def media_dirs(self):
-        """Where the archives may lie: next to the program, or in the profile when the program's folder cannot be written."""
-        return [program_dir(), self.config_path.parent / 'media']
+        """Where the archives may lie, best place first: the launcher's folder, the folder an earlier version used when the program's own folder was
+        not writable, and last the folder of the program (a copy put there by hand, or a private build). Only the first two are ever cleaned up."""
+        out = [self.media_home()]
+        legacy = self.config_path.parent / 'media'
+        if legacy != out[0]:
+            out.append(legacy)
+        out.append(program_dir())
+        return out
+
+    @staticmethod
+    def _can_write_into(d):
+        """Whether files can be made in folder d, which may not exist yet (its nearest existing parent decides)."""
+        try:
+            q = Path(d)
+            while not q.exists() and q != q.parent:
+                q = q.parent
+            return q.is_dir() and os.access(str(q), os.W_OK)
+        except OSError:
+            return False
 
     def media_dir(self):
-        """Where a download goes: next to the program (the place the launcher always looks)."""
-        d = program_dir()
-        try:
-            if d.is_dir() and os.access(str(d), os.W_OK):
+        """Where a download goes: the launcher's own folder in the profile (made when the download starts); only if that is impossible, the program's folder."""
+        for d in self.media_dirs()[:-1]:
+            if self._can_write_into(d):
                 return d
-        except OSError:
-            pass
-        return self.config_path.parent / 'media'
+        return program_dir()
 
     def _media_have(self, f):
         """Size of the archive of that name if it lies in one of the folders (0 when there is none)."""
@@ -1023,6 +1075,7 @@ class Core:
         choice = cfg.get('media') if cfg.get('media') in ('on', 'off') else 'ask'
         target = self.media_dir()
         files, total, need = [], 0, 0
+        removable = False
         raw = self.media_files()
         for f in raw:
             have = self._media_have(f)
@@ -1038,12 +1091,19 @@ class Core:
                 need += f['size'] - part
             total += f['size']
             files.append({'name': f['name'], 'size': f['size'], 'size_h': human_size(f['size']), 'ready': ready, 'partial': part, 'wrong_size': bool(have and not ready)})
+        for d in self.media_dirs()[:-1]:                     # something the launcher itself put there, so it may delete it (never what lies next to the program)
+            try:
+                if any((d / f['name']).is_file() or (d / (f['name'] + '.part')).is_file() for f in raw):
+                    removable = True
+            except OSError:
+                pass
         di = drive_info(target)
         free = di.get('free')
         need_all = need + MEDIA_MARGIN if need else 0
         return {'choice': choice, 'configured': bool(raw) and all(f['urls'] for f in raw), 'files': files, 'total': total, 'total_h': human_size(total),
                 'need': need, 'need_h': human_size(need), 'free': free, 'free_h': human_size(free) if free is not None else '', 'drive': di.get('drive', ''),
-                'enough': free is None or free >= need_all, 'ready': bool(files) and all(f['ready'] for f in files), 'dir': str(target), 'busy': self.media_busy}
+                'enough': free is None or free >= need_all, 'ready': bool(files) and all(f['ready'] for f in files), 'dir': str(target), 'busy': self.media_busy,
+                'removable': removable, 'missing': choice == 'on' and bool(raw) and all(f['urls'] for f in raw) and not (bool(files) and all(f['ready'] for f in files)) and not self.media_busy}
 
     def media_allow(self):
         """The person allowed the clips: remember it and download what is missing (in the background). {'started', 'error'}"""
@@ -1064,22 +1124,89 @@ class Core:
         return {'started': True}
 
     def media_deny(self):
-        """The person does not allow the clips: nothing is shown, a running download stops. The files that are already there stay (media_remove deletes them)."""
+        """The person does not allow the clips/music/artwork (or takes the permission back): nothing is shown, a running download stops and the
+        files that were downloaded are deleted, so that nothing protected stays on the computer without a permission. {'ok', 'removed', 'error'}
+        (a download that is still stopping deletes what it has as soon as it ends)."""
         self.save_config(media='off')
         self._media_cancel.set()
-        return True
+        if self.media_busy:
+            return {'ok': True, 'removed': [], 'error': '', 'pending': True}
+        return self._wipe_media()
 
     def media_cancel(self):
         self._media_cancel.set()
         return True
 
+    CHOICE_KEYS = ('notice_ok', 'media', 'intro_last')      # what "start over" clears: the terms, the answer about the extras, the clip played last
+
+    def install_stamp(self):
+        """Which copy of the program this is: its path and the moment its file was created (a new download, a copy or a move gives a new one).
+        Empty when the program runs from the sources. FSN_TEST_STAMP is for the tests."""
+        env = os.environ.get('FSN_TEST_STAMP')
+        if env is not None:
+            return env
+        if not getattr(sys, 'frozen', False):
+            return ''
+        try:
+            exe = Path(sys.executable).resolve()
+            return '%s|%d' % (str(exe).lower(), int(exe.stat().st_ctime))     # on Windows st_ctime is the creation time
+        except OSError:
+            return ''
+
+    def check_fresh_install(self):
+        """Called once at the start. When this is not the copy of the program that was here last time (the .exe was deleted and downloaded again,
+        or put somewhere else), the terms and the question about the clips/music/artwork come back, as at a first install: the answers belong to
+        an installation, not to the computer. Downloaded files, the volume and the other settings stay. The first time a program with this check
+        runs there is nothing to compare with, so the stamp is only written. The updater starts the new copy with FSN_UPDATED=1: the same
+        installation, so nothing is cleared. Returns True when the choices were cleared."""
+        updated = os.environ.pop('FSN_UPDATED', '') == '1'
+        stamp = self.install_stamp()
+        if not stamp:
+            return False
+        cfg = self.load_config()
+        old = cfg.get('install_stamp')
+        if old == stamp:
+            return False
+        fresh = bool(old) and not updated
+        if fresh:
+            for k in self.CHOICE_KEYS:
+                cfg.pop(k, None)
+        cfg['install_stamp'] = stamp
+        try:
+            self.config_path.parent.mkdir(parents=True, exist_ok=True)
+            self.config_path.write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding='utf-8')
+        except OSError:
+            return False
+        if fresh:
+            log_line('a new copy of the program: the terms and the question about the extras are asked again')
+        return fresh
+
+    def reset_choices(self):
+        """Start over: the terms and the question about the clips/music/artwork are shown again at the next start. Downloaded files, the
+        music volume and the other settings stay. A running download is stopped."""
+        if self.media_busy:
+            self._media_cancel.set()
+        cfg = self.load_config()
+        for k in self.CHOICE_KEYS:
+            cfg.pop(k, None)
+        try:
+            self.config_path.parent.mkdir(parents=True, exist_ok=True)
+            self.config_path.write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding='utf-8')
+        except OSError as e:
+            return {'ok': False, 'error': 'Nu am putut șterge alegerile (%s).' % e}
+        return {'ok': True, 'error': ''}
+
     def media_remove(self):
-        """Deletes the downloaded archives (only the names listed in manifest.json) and their half-finished .part files."""
+        """Deletes the downloaded archives (only the names listed in manifest.json) and their half-finished .part files, from the launcher's own
+        folder(s) in the profile. A copy that lies next to the program is never touched (it may be the author's own file)."""
         if self.media_busy:
             return {'ok': False, 'removed': [], 'error': 'Oprește mai întâi descărcarea.'}
+        return self._wipe_media()
+
+    def _wipe_media(self):
         names = [f['name'] for f in self.media_files()]
         gone, errs = [], []
-        for d in self.media_dirs():
+        for d in self.media_dirs()[:-1]:
             for n in names:
                 for fn in (n, n + '.part'):
                     p = d / fn
@@ -1105,13 +1232,15 @@ class Core:
                 done += f['size']
                 self._say('%s: descărcat și verificat.' % f['name'], 'ok')
         except MediaCancelled:
-            ok, err = False, 'Descărcarea a fost oprită. Ce s-a descărcat rămâne și continuă data viitoare.'
+            ok, err = False, ('Descărcarea a fost oprită. Ce s-a descărcat rămâne și continuă data viitoare.' if self.media_allowed() else 'Descărcarea a fost oprită.')
             self._say(err)
         except Exception as e:
             ok, err = False, str(e)
             self._say(err, 'error')
         finally:
             self.media_busy = False
+            if self.load_config().get('media') != 'on':         # the permission was taken back while it was downloading: nothing stays
+                self._wipe_media()
             self.events.emit('done', job='media', ok=ok, error=err)
 
     def _media_fetch(self, f, target, done, total):
@@ -1273,6 +1402,294 @@ class Core:
         except Exception as e:
             return {'ok': False, 'error': 'Nu am putut deschide browserul (%s). Adresa: %s' % (e, url), 'url': url}
         return {'ok': True, 'url': url}
+
+    # ---- updates: a small prompt, shown only when GitHub has a release whose program differs from this one
+    def updates_on(self):
+        return self.load_config().get('updates') != 'off'
+
+    def set_updates(self, on):
+        self.save_config(updates='on' if on else 'off')
+        if not on:
+            self._update = {'state': 'off'}
+        return {'ok': True, 'on': bool(on)}
+
+    def _update_exe(self):
+        """The running program as a file that may be replaced: the .exe of the downloaded build (FSN_TEST_UPDATE_EXE is for the tests)."""
+        env = os.environ.get('FSN_TEST_UPDATE_EXE')
+        if env:
+            return Path(env)
+        if getattr(sys, 'frozen', False):
+            return Path(sys.executable)
+        return None
+
+    def _is_public_build(self):
+        """The downloadable program (patch as difference files only), not the author's own private build and not the sources."""
+        comps = self.manifest.get('components') or []
+        return (bool(comps) and not any((self.patch / (c.get('file') or '-')).is_file() for c in comps)
+                and any(c.get('delta') and (self.patch / c['delta']).is_file() for c in comps))
+
+    def _tls_order(self):
+        if self.tls_contexts is None:
+            self.tls_contexts = tls_contexts()
+        ctxs = self.tls_contexts or [None]
+        pref = min(self._tls_pref, len(ctxs) - 1)
+        return ctxs, sorted(range(len(ctxs)), key=lambda i: i != pref)
+
+    def _open_https(self, url, accept='*/*', timeout=15):
+        """An open answer from url, trying each list of trusted certificates in turn (see tls_contexts). The caller closes it."""
+        ctxs, order = self._tls_order()
+        why = ''
+        for i in order:
+            handlers = [_SafeRedirects()] + ([urllib.request.HTTPSHandler(context=ctxs[i])] if ctxs[i] is not None else [])
+            req = urllib.request.Request(url, headers={'User-Agent': 'FSN-RO-Patch/%s' % self.manifest.get('version', '0'), 'Accept': accept})
+            try:
+                r = urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+                self._tls_pref = i
+                return r
+            except urllib.error.URLError as e:
+                if not cert_problem(e):
+                    raise
+                r2 = getattr(e, 'reason', e)
+                why = getattr(r2, 'verify_message', '') or str(r2)
+        raise CertRejected(why)
+
+    def _small_get(self, url, limit, accept='*/*'):
+        with self._open_https(url, accept) as r:
+            data = r.read(limit + 1)
+        if len(data) > limit:
+            raise MediaFatal('răspuns prea mare')
+        return data
+
+    def _set_update(self, **kw):
+        self._update = dict(kw)
+        return self._update
+
+    def update_check(self):
+        """Asks GitHub once whether the newest release carries a different program than the one that is running (the checksum of the file is
+        compared, not a version number). Never raises. state: off | wait (the terms are not confirmed yet) | unsupported (not the downloaded
+        program) | current | available | error."""
+        try:
+            cfg = self.load_config()
+            if cfg.get('updates') == 'off':
+                return self._set_update(state='off')
+            if not cfg.get('notice_ok'):
+                return self._set_update(state='wait')
+            exe = self._update_exe()
+            repo = github_repo((self.manifest.get('media') or {}).get('base_url'))
+            api_url = os.environ.get('FSN_TEST_UPDATE_API') or ('https://api.github.com/repos/%s/%s/releases/latest' % repo if repo else '')
+            if exe is None or not api_url or not exe.is_file() or not self._is_public_build():
+                return self._set_update(state='unsupported')
+            check_update_url(api_url, repo, api=True)
+            rel = json.loads(self._small_get(api_url, 1 << 20, 'application/vnd.github+json').decode('utf-8'))
+            if not isinstance(rel, dict) or rel.get('draft') or rel.get('prerelease'):
+                return self._set_update(state='current')
+            asset = self._update_asset(rel, repo)
+            if asset is None:
+                raise MediaFatal('versiunea nu are programul atașat sau suma lui de control')
+            tag = re.sub(r'[^\w.+ -]', '', str(rel.get('tag_name') or ''))[:40]
+            name = re.sub(r'[^\w.+ -]', '', str(rel.get('name') or ''))[:60]
+            if self._self_sha(exe) == asset['sha256']:
+                return self._set_update(state='current', tag=tag, name=name)
+            page = 'https://github.com/%s/%s/releases/latest' % repo if repo else ''
+            return self._set_update(state='available', tag=tag, name=name, size=asset['size'], size_h=human_size(asset['size']),
+                                    _url=asset['url'], _sha=asset['sha256'], _page=page, _repo=repo)
+        except Exception as e:
+            log_line('update check: %s' % e)
+            return self._set_update(state='error', error=str(e))
+
+    def _update_asset(self, rel, repo):
+        """{'url', 'size', 'sha256'} of the program in a release, or None. The checksum is the one GitHub itself computed for the file
+        (the 'digest' of the asset) or, failing that, the one in the release's SHA256SUMS.txt."""
+        assets = [a for a in (rel.get('assets') or []) if isinstance(a, dict)]
+        progs = [a for a in assets if str(a.get('name', '')).lower().endswith('.exe') and 'private' not in str(a.get('name', '')).lower()
+                 and a.get('state', 'uploaded') == 'uploaded']
+        if not progs:
+            return None
+        a = progs[0]
+        url, size = str(a.get('browser_download_url') or ''), a.get('size')
+        if not isinstance(size, int) or not (1 << 20) <= size <= (1 << 30):
+            return None
+        check_update_url(url, repo)
+        digest = str(a.get('digest') or '').lower()
+        sha = digest[7:] if digest.startswith('sha256:') else ''
+        if not re.fullmatch(r'[0-9a-f]{64}', sha):
+            sha = ''
+            sums = next((x for x in assets if re.search(r'sha256', str(x.get('name', '')), re.I) and x.get('browser_download_url')), None)
+            if sums is not None:
+                surl = str(sums['browser_download_url'])
+                check_update_url(surl, repo)
+                norm = lambda t: re.sub(r'[^a-z0-9]', '', t.lower())
+                for line in self._small_get(surl, 1 << 16).decode('utf-8', 'replace').splitlines():
+                    m = re.match(r'^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$', line)
+                    if m and norm(m.group(2)) == norm(str(a.get('name'))):
+                        sha = m.group(1).lower()
+                        break
+        return {'url': url, 'size': size, 'sha256': sha} if sha else None
+
+    def _self_sha(self, exe):
+        st = exe.stat()
+        key = ('self', str(exe), st.st_size, st.st_mtime_ns)
+        if self._dcache.get('self_key') != key:
+            self._dcache['self_sha'] = sha256(exe)
+            self._dcache['self_key'] = key
+        return self._dcache['self_sha']
+
+    def update_state(self):
+        """What the page may know: the last answer without the addresses."""
+        return {k: v for k, v in self._update.items() if not k.startswith('_')}
+
+    def update_page(self):
+        """Opens the page of the newest release in the browser (the fallback when the automatic update cannot be done)."""
+        page = self._update.get('_page') or ''
+        if not page:
+            repo = github_repo((self.manifest.get('media') or {}).get('base_url'))
+            page = 'https://github.com/%s/%s/releases/latest' % repo if repo else ''
+        if not page:
+            return {'ok': False, 'error': 'Nu cunosc pagina versiunilor.'}
+        if os.environ.get('FSN_TEST_NO_LAUNCH'):
+            self.opened_links.append(page)
+            return {'ok': True, 'url': page, 'test': True}
+        try:
+            if not webbrowser.open(page):
+                return {'ok': False, 'error': 'Nu am putut deschide browserul. Adresa: ' + page, 'url': page}
+        except Exception as e:
+            return {'ok': False, 'error': 'Nu am putut deschide browserul (%s). Adresa: %s' % (e, page), 'url': page}
+        return {'ok': True, 'url': page}
+
+    def update_cleanup(self):
+        """At the start: the files an earlier update left beside the program (the old copy, a half-downloaded new one). Never raises."""
+        exe = self._update_exe()
+        if exe is None:
+            return
+        for suffix in ('.old', '.new'):
+            try:
+                f = exe.with_name(exe.name + suffix)
+                if f.is_file():
+                    f.unlink()
+            except OSError:
+                pass                                    # still in use (the old program is just closing): the next start tries again
+
+    def update_apply(self, done=None):
+        """Downloads the new program next to the running one, checks it, puts it in the place of the running one and starts it. {'started', 'error'}.
+        done(True) is called when the new program runs and this window should close."""
+        up = self._update
+        if up.get('state') != 'available' or not up.get('_url'):
+            return {'started': False, 'error': 'Nu este nicio versiune nouă de instalat.'}
+        if self.busy or self.media_busy:
+            return {'started': False, 'error': 'Așteaptă să se termine instalarea sau descărcarea în curs, apoi încearcă din nou.'}
+        if self.update_busy:
+            return {'started': False, 'error': 'Actualizarea este deja în curs.'}
+        exe = self._update_exe()
+        if exe is None or not self._can_write_into(exe.parent):
+            return {'started': False, 'error': 'Nu pot scrie în folderul programului, deci nu mă pot înlocui singur. Descarcă versiunea nouă de pe pagina ei.', 'page': True}
+        self.update_busy = True
+        threading.Thread(target=self._update_work, args=(exe, dict(up), done), daemon=True).start()
+        return {'started': True, 'error': ''}
+
+    def _update_work(self, exe, up, done):
+        new, old = exe.with_name(exe.name + '.new'), exe.with_name(exe.name + '.old')
+        ok, err = False, ''
+        try:
+            self.events.emit('start', job='update')
+            self._update_download(up, new)
+            self._update_swap(exe, new, old)
+            ok = True
+            self._set_update(state='updated')
+        except CertRejected as e:
+            err = ('Nu pot verifica certificatul de securitate al serverului (%s). Descarcă versiunea nouă de pe pagina ei.' % e)
+        except Exception as e:
+            err = 'Nu am putut actualiza: %s. Programul rămâne cum era.' % e
+            log_line('update: %s' % e)
+        finally:
+            if not ok:
+                try:
+                    if new.is_file():
+                        new.unlink()
+                except OSError:
+                    pass
+            self.update_busy = False
+            self.events.emit('done', job='update', ok=ok, error=err)
+        if ok and done:
+            done(True)
+
+    def _update_download(self, up, part):
+        url, size, want = up['_url'], int(up['size']), up['_sha']
+        check_update_url(url, up.get('_repo'))
+        got, last = 0, 0.0
+        with self._open_https(url, timeout=30) as r, open(part, 'wb') as out:
+            while True:
+                chunk = (getattr(r, 'read1', None) or r.read)(1 << 18)
+                if not chunk:
+                    break
+                got += len(chunk)
+                if got > size:
+                    raise MediaFatal('serverul trimite mai multe date decât ar trebui')
+                out.write(chunk)
+                now = time.time()
+                if now - last > 0.2:
+                    last = now
+                    self.events.emit('progress', job='update', pct=round(100.0 * got / max(1, size), 1),
+                                     label='%s din %s' % (human_size(got), human_size(size)))
+        if got != size:
+            raise OSError('conexiunea s-a întrerupt după %s din %s' % (human_size(got), human_size(size)))
+        with open(part, 'rb') as f:
+            head = f.read(len(self.exe_magic))
+        if head != self.exe_magic:
+            raise MediaFatal('fișierul descărcat nu este un program')
+        if sha256(part) != want:
+            raise MediaFatal('suma de control nu se potrivește')
+        self.events.emit('progress', job='update', pct=100, label='verificat')
+
+    def _spawn_new(self, exe):
+        """Starts the new program as a separate process. A one-file PyInstaller program that starts a copy of itself must say so, or the copy
+        would use the files the old one unpacked (which are deleted when the old one closes)."""
+        if os.environ.get('FSN_TEST_NO_LAUNCH'):
+            self.launched.append(str(exe))
+            return None
+        env = {k: v for k, v in os.environ.items() if not (k.startswith('_MEI') or k.startswith('_PYI'))}
+        env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+        env['FSN_UPDATED'] = '1'
+        flags = (0x00000008 | 0x00000200) if IS_WIN else 0                    # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        proc = subprocess.Popen([str(exe)], cwd=str(exe.parent), env=env, close_fds=True, creationflags=flags,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.launched.append(str(exe))
+        return proc
+
+    def _update_swap(self, exe, new, old):
+        """The running program steps aside (a running .exe can be renamed but not overwritten), the new one takes its name and is started.
+        When the new one does not stay up, everything goes back as it was."""
+        self.events.emit('progress', job='update', pct=100, label='pornesc versiunea nouă')
+        try:
+            if old.is_file():
+                old.unlink()
+        except OSError as e:
+            raise OSError('nu pot șterge fișierul vechi %s (%s)' % (old.name, e))
+        os.replace(exe, old)
+        try:
+            os.replace(new, exe)
+        except OSError:
+            os.replace(old, exe)
+            raise
+
+        def back():
+            try:
+                if exe.is_file():
+                    exe.unlink()
+                os.replace(old, exe)
+            except OSError as e:
+                log_line('update: the old program could not be put back: %s' % e)
+        try:
+            proc = self._spawn_new(exe)
+        except OSError as e:
+            back()
+            raise OSError('nu pot porni versiunea nouă (%s)' % e)
+        if proc is not None:
+            t = time.time()
+            while time.time() - t < self.update_wait and proc.poll() is None:
+                time.sleep(0.1)
+            if proc.poll() is not None:
+                back()
+                raise RuntimeError('versiunea nouă s-a oprit imediat după pornire (cod %s)' % proc.poll())
 
     # ---- settings
     def load_config(self):
@@ -1916,7 +2333,7 @@ class Api:
         return {'title': c.manifest['title'], 'version': c.manifest['version'], 'components': c.components(), 'options': c.options(),
                 'art': c.art_state()['art'], 'art_v': c.art_state()['v'], 'changelog': c.changelog(), 'music_muted': bool(c.load_config().get('music_muted', False)),
                 'close_on_play': bool(c.load_config().get('close_on_play', True)), 'locale': c.locale_info(), 'intro': c.intro_state(),
-                'media': c.media_state(), 'links': c.links(), 'volume': c.volume(), 'lang': c.lang(), 'langs': LANGS}
+                'media': c.media_state(), 'links': c.links(), 'volume': c.volume(), 'lang': c.lang(), 'langs': LANGS, 'updates': c.updates_on()}
 
     def detect_game(self):
         g, why = self._core.find_game_ex()
@@ -2052,6 +2469,23 @@ class Api:
 
     def media_remove(self):
         return self._core.media_remove()
+
+    def reset_choices(self):
+        return self._core.reset_choices()
+
+    # -- updates
+    def update_check(self):
+        self._core.update_check()
+        return self._core.update_state()
+
+    def update_apply(self):
+        return self._core.update_apply(done=lambda ok: self.close())
+
+    def update_page(self):
+        return self._core.update_page()
+
+    def set_updates(self, on):
+        return self._core.set_updates(bool(on))
 
     # -- settings window: music volume, language, links
     def set_volume(self, value):
@@ -2552,6 +2986,11 @@ def main():
     if '--check' in args:
         return run_check()
     api = Api()
+    try:
+        api._core.check_fresh_install()
+        api._core.update_cleanup()
+    except Exception as e:      # never stops the start
+        log_line('install check: %s' % e)
     if '--browser' not in args:
         if IS_WIN and not webview2_version():
             log_line('WebView2 runtime not found: using the Edge/Chrome app window')

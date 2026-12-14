@@ -133,12 +133,16 @@ class Extras(unittest.TestCase):
         self.assertEqual(self.core.intro_clips(), [])
 
     def test_removing_the_downloaded_files_takes_the_extras_too(self):
-        self.put_extras()
+        home = self.core.media_home()                                  # where the launcher puts its downloads
+        home.mkdir(parents=True)
+        (home / I.EXTRAS_NAME).write_bytes(D.build_xp3(FILES))
+        self.put_extras()                                              # and a copy next to the program, which is never deleted
         self.core.manifest['media'] = {'base_url': 'https://example.invalid/', 'files': [{'name': 'launcher_extras.xp3', 'size': 10}]}
         r = self.core.media_remove()
         self.assertTrue(r['ok'])
         self.assertEqual(r['removed'], ['launcher_extras.xp3'])
-        self.assertFalse((self.prog / I.EXTRAS_NAME).exists())
+        self.assertFalse((home / I.EXTRAS_NAME).exists())
+        self.assertTrue((self.prog / I.EXTRAS_NAME).exists())
 
     def get(self, base, path):
         try:

@@ -35,6 +35,11 @@ def check(cond, what):
     print(('ok   ' if cond else 'FAIL ') + what)
     if not cond: fails.append(what)
 
+async def later(page):
+    # media is allowed in this config but no file is on this computer: every time the page opens, the launcher asks again; answer "Later"
+    await page.wait_for_selector('#md-later:visible', timeout=15000)
+    await page.click('#md-later')
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
@@ -44,6 +49,7 @@ async def main():
         pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
         pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(url)
+        await later(pg)
         await pg.wait_for_function("document.querySelector('#msg').textContent.includes('Am găsit jocul')", timeout=15000)
         await pg.wait_for_timeout(1500)
         await pg.screenshot(path=str(OUT / '1_start.png'))
@@ -113,6 +119,7 @@ async def main():
         # the Fate file alone in the game: the engine would ignore it, and the window must say so (v0.5)
         shutil.copyfile(ROOT / 'patch_files' / 'patch3.xp3', game / 'patch3.xp3')
         await pg.reload()                                    # the way a person meets it: the window opens on that game folder
+        await later(pg)
         await pg.wait_for_function("document.querySelector('#msg').textContent.includes('nu merge')", timeout=15000)
         await pg.wait_for_function("document.querySelector('#msg').textContent.includes('completez ce lipsește')", timeout=15000)
         txt = await pg.inner_text('#comps')
@@ -181,6 +188,7 @@ async def main():
         await app.close()
         await pg.set_viewport_size({'width': 1120, 'height': 700})
         await pg.reload()
+        await later(pg)
         await pg.wait_for_function("document.querySelector('#msg').textContent.includes('Am găsit jocul') || document.querySelector('#msg').textContent.includes('Totul')", timeout=15000)
         await pg.wait_for_function("document.querySelector('#now').classList.contains('on')", timeout=15000)
         await pg.uncheck('#opt-close')

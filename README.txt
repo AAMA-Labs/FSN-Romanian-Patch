@@ -26,8 +26,17 @@ OPTIONAL: CLIPS, MUSIC, ARTWORK (only with your permission)
   Not in the program, not in this repository. After the terms the launcher asks once. "No": nothing is downloaded,
   the launcher has a plain look of its own and no music. "Yes": it downloads the files from the Release "media-v1"
   (resumable, size and SHA-256 verified). The clips are used ONLY as promotional material to promote the game and
-  the anime series. You can change your mind any time in Settings (switch, download, delete).
+  the anime series. You can change your mind any time in Settings (switch, download, delete). The files go to
+  %LOCALAPPDATA%\FSN-RO-Patch\media (not next to the program). If you take the permission back ("no", or the switch
+  turned off) they are deleted from your computer. A freshly downloaded copy of the program asks again.
   The rights to those files belong to their owners (TYPE-MOON, Aniplex, ufotable, Yuki Kajiura, ...).
+
+UPDATES
+  After you confirm the terms the launcher asks GitHub (api.github.com) which program is in the latest Release of this
+  repository and compares its SHA-256 with the running one. Only if they differ, a small banner offers "Update" (or a
+  cross for later). Update downloads the new program from this repository's Releases, checks size and SHA-256, replaces
+  the running program and starts the new one (the old one is put back if the new one does not start). Nothing about you
+  or the game is sent. Switch it off in Settings.
 
 BUILDING THE PROGRAM
   source\launcher\build.bat   (Windows, Python 3.10 - 3.13; needs the three .fsd files in patch_files)

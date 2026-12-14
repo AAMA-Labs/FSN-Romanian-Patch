@@ -62,6 +62,19 @@ body:not(.art) .l-plain{display:block}
 #now{position:absolute;left:290px;top:18px;font-size:12px;color:var(--ink-dim);letter-spacing:.03em;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .6s}
 #now.on{opacity:1}
 .ctl{position:absolute;right:10px;top:9px;display:flex;gap:6px}
+#upd{position:absolute;right:176px;top:10px;height:32px;max-width:420px;display:flex;align-items:center;gap:8px;padding:0 5px 0 13px;border-radius:16px;background:rgba(255,196,92,.14);border:1px solid rgba(255,196,92,.5);color:#fff;font-size:12.5px;letter-spacing:.02em;z-index:5}
+#upd[hidden]{display:none}
+#upd-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#upd button{border:0;border-radius:13px;height:24px;font:600 12px/1 var(--sans);color:#fff;cursor:pointer}
+#upd-go{padding:0 12px;background:var(--crimson)}
+#upd-go:hover{background:#e0345a}
+#upd-go:disabled{opacity:.5;cursor:default}
+#upd-x{width:24px;background:rgba(255,255,255,.14);font-size:16px;padding:0}
+#upd-x:hover{background:rgba(255,255,255,.28)}
+#upd-bar{flex:none;width:90px;height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden}
+#upd-bar[hidden]{display:none}
+#upd-bar i{display:block;height:100%;width:0;background:#ffd27a;transition:width .2s}
+#upd.bad{background:rgba(216,41,74,.2);border-color:rgba(255,130,150,.6)}
 .ctl button{width:34px;height:34px;border:0;border-radius:9px;background:rgba(255,255,255,.1);display:flex;align-items:center;justify-content:center;transition:background .15s}
 .ctl button:hover{background:rgba(255,255,255,.2)}
 .ctl button.close:hover{background:rgba(216,41,74,.75)}
@@ -326,6 +339,7 @@ body.calm .ring,body.calm .mote,body.calm #logo .l-magic,body.calm #logo .l-glow
 .facts dt{color:var(--ink-dim)}
 .facts dd{margin:0;color:#fff;font-weight:600}
 .facts dd.ok{color:var(--ok)} .facts dd.warn{color:var(--warn)} .facts dd.bad{color:var(--bad)}
+#in-media #md-resume{margin:0 0 10px;padding:9px 13px;border-radius:10px;background:rgba(255,196,92,.12);border:1px solid rgba(255,196,92,.35);color:#fff;font-size:14px;line-height:1.45}
 #md-warn{min-height:20px;margin:6px 0 0!important;font-size:13px!important;color:var(--warn)!important}
 #md-warn.bad{color:var(--bad)!important}
 
