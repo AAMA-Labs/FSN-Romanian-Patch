@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 TMP = tempfile.mkdtemp(prefix='fsnro_delta_')
 os.environ['APPDATA'] = os.path.join(TMP, 'appdata')
 import fsn_delta as D
+os.environ.setdefault('FSN_NO_YOUTUBE', '1')          # the clips of these tests are files; the YouTube clips have their own tests (test_youtube.py)
 import installer as I
 
 GAME_SRC = os.environ.get('FSN_GAME_SRC')

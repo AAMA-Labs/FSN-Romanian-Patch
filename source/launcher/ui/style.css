@@ -184,6 +184,17 @@ body.browser #btn-min{display:none}
 #intro[data-phase=video] #in-bg{display:none}
 #in-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;opacity:0;transition:opacity .4s}
 #intro[data-phase=video] #in-video{opacity:1}
+#intro[data-kind=yt] #in-video{display:none}
+/* an official clip from YouTube: the player of YouTube itself, letterboxed 16:9 and never covered by anything of ours (its own title and credits stay visible); it cannot be clicked or hovered */
+#in-yt{position:absolute;left:50%;top:calc(50% - 30px);transform:translate(-50%,-50%);width:min(calc(100% - 96px),calc((100vh - 170px) * 16 / 9));aspect-ratio:16/9;background:#000;border-radius:6px;overflow:hidden;
+  box-shadow:0 18px 60px rgba(0,0,0,.6),0 0 0 1px rgba(160,200,255,.22);opacity:0;visibility:hidden;transition:opacity .5s}
+#in-yt iframe,#in-ytp{display:block;width:100%;height:100%;border:0}
+#in-yt,#in-yt iframe,#in-ytp{pointer-events:none;user-select:none;-webkit-user-select:none}    /* to be watched, not touched: hovering shows none of YouTube's interface; only our skip button answers */
+#intro[data-phase=video][data-kind=yt] #in-yt{visibility:visible}
+#intro[data-phase=video][data-kind=yt].yt-ready #in-yt{opacity:1}
+#in-cap{position:absolute;left:24px;bottom:30px;max-width:calc(100% - 330px);z-index:2;padding:6px 12px;border-radius:8px;background:rgba(6,14,38,.75);font:italic 400 14px var(--serif);color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#in-cap[hidden],#in-yt[hidden]{display:none}
+#intro:not([data-kind=yt]) #in-cap{display:none}
 #in-wrap{position:absolute;left:50%;top:50%;width:1120px;height:700px;margin:-350px 0 0 -560px;transform-origin:center center}
 #intro[data-phase=video] #in-wrap{display:none}
 #in-logo{position:absolute;inset:0;transition:opacity .6s,transform .6s}
@@ -245,7 +256,7 @@ body.kbd #in-skip:focus{outline:2px solid #9cc8ff;outline-offset:3px}
 @media (prefers-reduced-motion:reduce){#in-skip{animation:none}}
 #in-skip[hidden],#in-sound[hidden],#in-bar[hidden]{display:none}
 kbd{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;border:1px solid rgba(190,215,255,.45);font:inherit;font-size:11px;color:var(--ink-dim)}
-#in-sound{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);padding:7px 14px;border-radius:8px;background:rgba(6,14,38,.75);font-size:13px;color:var(--ink-soft);z-index:2}
+#in-sound{position:absolute;left:50%;bottom:30px;transform:translateX(-50%);padding:7px 14px;border-radius:8px;background:rgba(6,14,38,.75);font-size:13px;color:var(--ink-soft);z-index:2}
 #in-bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.15);z-index:2}
 #in-bar i{display:block;height:100%;width:0;background:var(--ia)}
 #stage[inert]{pointer-events:none}

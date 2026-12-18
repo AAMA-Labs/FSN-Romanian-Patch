@@ -559,7 +559,7 @@ document.addEventListener('keydown', unlock, true);
 // ------------------------------------------------------------------ start-up intro: logo, fan-project notice, then the person's own video
 // The page is shown on top of everything (#intro). The launcher keeps loading behind it. Videos (packed into the exe from assets/intro) are optional; with several, one is picked at random.
 const LOGO_MS = REDUCED ? 1200 : 2800, NOTICE_MS = 4500;
-const intro = { on: false, phase: '', replay: false, need: false, gate: false, noticeAt: 0, loaded: false, att: 0, logoTok: 0, cb: null, timers: [] };
+const intro = { on: false, phase: '', replay: false, need: false, gate: false, noticeAt: 0, loaded: false, att: 0, logoTok: 0, cb: null, timers: [], yt: null, ytPoll: 0 };
 
 function clog(m) { api('client_log', String(m).slice(0, 300)).catch(() => {}); }
 function introClear() { intro.timers.forEach(clearTimeout); intro.timers = []; }
@@ -833,6 +833,8 @@ function introPlay(tried) {
   const v = $('#in-video'), att = ++intro.att;
   intro.loaded = false;
   introClear();
+  ytDestroy();
+  $('#intro').dataset.kind = 'file'; $('#intro').classList.remove('yt-ready'); $('#in-cap').hidden = true;
   api('intro_pick', tried).then((r) => {
     if (att !== intro.att || !intro.on || intro.phase !== 'video') return;
     const name = r && r.name;
@@ -844,6 +846,7 @@ function introPlay(tried) {
       if (next.length < Math.min(r.count || 1, 3)) introPlay(next); else introEnd();
     };
     clog('intro video: ' + name + (r.count > 1 ? ' (one of ' + r.count + ')' : ''));
+    if (name.startsWith('yt:')) { introPlayYT(name, r, att, fail); return; }
     v.onloadeddata = () => { if (att === intro.att) { intro.loaded = true; introClear(); } };
     v.onended = () => { if (att === intro.att) introEnd(); };
     v.onerror = () => fail('error ' + (v.error ? v.error.code + ' ' + (v.error.message || '') : '?'));
@@ -864,18 +867,93 @@ function introPlay(tried) {
   }).catch((e) => { if (att === intro.att) { clog('intro video: ' + e); introEnd(); } });
 }
 
+// ---- an official clip, streamed from YouTube through its own embedded player (the IFrame Player API); nothing is downloaded or kept.
+// The player lies in the letterboxed box #in-yt and nothing of ours covers it. Only video ids from manifest.json reach here (installer.py checks them).
+let ytApiP = null;
+function ytLoadApi() {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (ytApiP) return ytApiP;
+  ytApiP = new Promise((resolve, reject) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    const s = document.createElement('script');
+    const t = setTimeout(() => { ytApiP = null; s.remove(); reject(new Error('YouTube: the player script did not answer in 9 s')); }, 9000);
+    window.onYouTubeIframeAPIReady = () => { clearTimeout(t); try { if (typeof prev === 'function') prev(); } catch (e) { /* ignore */ } resolve(window.YT); };
+    s.src = 'https://www.youtube.com/iframe_api'; s.async = true;
+    s.onerror = () => { clearTimeout(t); ytApiP = null; s.remove(); reject(new Error('YouTube: the player script cannot be loaded')); };
+    document.head.appendChild(s);
+  });
+  return ytApiP;
+}
+function ytDestroy() {
+  clearInterval(intro.ytPoll); intro.ytPoll = 0;
+  const p = intro.yt; intro.yt = null;
+  if (p) { try { p.stopVideo(); } catch (e) { /* ignore */ } try { p.destroy(); } catch (e) { /* ignore */ } }
+  const box = $('#in-yt');
+  if (box && !box.querySelector('#in-ytp')) { box.textContent = ''; const d = document.createElement('div'); d.id = 'in-ytp'; box.appendChild(d); }
+}
+function ytCall(fn, dflt) { try { const p = intro.yt; return p && typeof p[fn] === 'function' ? p[fn]() : dflt; } catch (e) { return dflt; } }
+function introPlayYT(name, r, att, fail) {
+  const id = name.slice(3), el = $('#intro'), cap = $('#in-cap');
+  const live = () => att === intro.att && intro.on && intro.phase === 'video';
+  el.dataset.kind = 'yt';
+  const credit = (r.title || 'Clip oficial') + (r.by ? ' · ' + r.by : '') + ' · YouTube';
+  cap.textContent = 'Se încarcă clipul de pe YouTube…'; cap.hidden = false;
+  if (navigator.onLine === false) { fail('offline'); return; }
+  introAfter(14000, () => { if (!intro.loaded) fail('YouTube: the clip did not start in 14 s'); });
+  ytLoadApi().then((YT) => {
+    if (!live()) return;
+    ytDestroy();
+    intro.yt = new YT.Player('in-ytp', {
+      host: 'https://www.youtube-nocookie.com', width: '100%', height: '100%', videoId: id,
+      playerVars: { autoplay: 1, controls: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, fs: 0, disablekb: 1, origin: location.origin },
+      events: {
+        onReady: (e) => {
+          if (!live()) return;
+          const fr = $('#in-yt iframe'); if (fr) fr.tabIndex = -1;                  // the player is only to be watched: no keyboard focus, and (css) no mouse
+          if (S.muted) { try { e.target.mute(); } catch (x) { /* ignore */ } }
+          try { e.target.playVideo(); } catch (x) { /* ignore */ }
+          introAfter(4500, () => {                    // still not playing: the browser wants a click for sound; start silently and say how to get the sound
+            if (!live() || intro.loaded) return;
+            try { e.target.mute(); e.target.playVideo(); } catch (x) { /* ignore */ }
+            $('#in-sound').hidden = false;
+          });
+        },
+        onStateChange: (e) => {
+          if (!live()) return;
+          if (e.data === 1 && !intro.loaded) {         // playing
+            intro.loaded = true; introClear();
+            el.classList.add('yt-ready'); cap.textContent = credit;
+            let last = -1, since = performance.now();
+            intro.ytPoll = setInterval(() => {
+              if (!live()) return;
+              const t = ytCall('getCurrentTime', 0), d = ytCall('getDuration', 0), st = ytCall('getPlayerState', 1);
+              if (d > 0) $('#in-bar i').style.width = Math.min(100, 100 * t / d).toFixed(1) + '%';
+              if (Math.abs(t - last) > 0.05 || st === 2 || st === 0) { last = t; since = performance.now(); }
+              else if (performance.now() - since > 30000) { clog('intro video ' + name + ': stalled for 30 s, moving on'); introEnd(); }
+            }, 500);
+          } else if (e.data === 0) { introEnd(); }     // ended
+        },
+        onError: (e) => fail('YouTube error ' + (e && e.data)),
+      },
+    });
+  }).catch((err) => fail(String((err && err.message) || err)));
+}
+
 function introEnd() {
   if (!intro.on) return;
   introClear();
   intro.on = false;
   const v = $('#in-video'), el = $('#intro');
   try { v.pause(); } catch (e) { /* ignore */ }
+  ytDestroy();                                     // the sound of a YouTube clip stops at once
+  $('#in-cap').hidden = true;
   el.classList.add('out');
   setTimeout(() => {
     try { v.removeAttribute('src'); v.load(); } catch (e) { /* ignore */ }   // let go of the file
     v.onloadeddata = v.onended = v.onerror = v.ontimeupdate = null;
     el.hidden = true;
-    el.classList.remove('out');
+    el.classList.remove('out', 'yt-ready');
+    el.dataset.kind = '';
   }, 480);
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   $('#stage').removeAttribute('inert');
@@ -899,6 +977,7 @@ $('#intro').addEventListener('pointerdown', (e) => {
   else if (intro.phase === 'video' && !$('#in-sound').hidden) {   // first click: sound on
     const v = $('#in-video');
     v.muted = false;
+    if (intro.yt) ytCall('unMute');
     $('#in-sound').hidden = true;
   }
 });
@@ -922,6 +1001,10 @@ addEventListener('keydown', (e) => {
     else if ((k === 'Enter' || k === ' ') && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#in-media'))) e.preventDefault();
   } else if (intro.phase === 'video') {
     if (k === 'Escape' || k === 'Enter') { e.preventDefault(); introEnd(); }
+    else if (intro.yt) {                          // a YouTube clip cannot be touched (no controls, no mouse, no keyboard in the player): only skip (Esc / Enter) and mute (M) work
+      if (k === 'm' || k === 'M') { e.preventDefault(); ytCall(ytCall('isMuted', false) ? 'unMute' : 'mute'); $('#in-sound').hidden = true; }
+      else if (k === ' ' || k === 'ArrowRight' || k === 'ArrowLeft') e.preventDefault();
+    }
     else if (k === ' ') { e.preventDefault(); if (v.paused) v.play().catch(() => {}); else v.pause(); }
     else if (k === 'ArrowRight' && v.duration) { e.preventDefault(); v.currentTime = Math.min(v.duration - 0.2, v.currentTime + 5); }
     else if (k === 'ArrowLeft') { e.preventDefault(); v.currentTime = Math.max(0, v.currentTime - 5); }
@@ -1055,6 +1138,7 @@ function factsRow(dl, k, v, cls) {
 }
 function mediaFacts(m, dl) {
   dl.textContent = '';
+  if (m.youtube) factsRow(dl, 'Clipuri', m.youtube + ' clipuri oficiale, direct de pe YouTube (nu se descarcă)');
   factsRow(dl, 'Fișiere', (m.files || []).map((f) => f.name + ' (' + f.size_h + ')').join(' · ') || '—');
   if (m.need) factsRow(dl, 'De descărcat', m.need_h + (m.need !== m.total ? ' (din ' + m.total_h + ')' : ''));
   else factsRow(dl, 'De descărcat', 'nimic: fișierele sunt deja pe calculator', 'ok');
@@ -1079,7 +1163,7 @@ function introMedia() {
     $('#md-allow').disabled = !!(m.need && !m.enough);
     $('#md-deny').disabled = false;
     if (m.need && !m.enough) { warn.textContent = 'Nu este destul spațiu pe disc pentru descărcare. Poți elibera spațiu și alege din Setări mai târziu.'; warn.className = 'bad'; }
-    else if (m.need) warn.textContent = 'Descărcarea se face în fundal; poți folosi launcherul între timp, iar clipurile, muzica și grafica apar după descărcare (clipurile, la următoarea pornire).';
+    else if (m.need) warn.textContent = 'Melodia și grafica se descarcă în fundal (câțiva MB); poți folosi launcherul între timp, iar ele apar după descărcare. Clipurile pornesc imediat, de pe YouTube.';
   });
 }
 function introAfterMedia() {
@@ -1111,13 +1195,13 @@ $('#md-deny').addEventListener('click', async () => {
   await loadIntroInfo();
   loadMedia();
   introEnd();
-  say('Am înțeles: clipurile, muzica și grafica protejate rămân oprite și nu se descarcă nimic' + (r && r.removed && r.removed.length ? '; am șters și fișierele descărcate mai înainte' : '') + '. Le poți permite oricând din Setări.');
+  say('Am înțeles: clipurile, muzica și grafica protejate rămân oprite, nu se descarcă nimic și nu mă conectez la YouTube' + (r && r.removed && r.removed.length ? '; am șters și fișierele descărcate mai înainte' : '') + '. Le poți permite oricând din Setări.');
 });
 $('#md-later').addEventListener('click', () => {
   if (!intro.on || intro.phase !== 'media') return;
   blip(440, 0.1, 0.04);
   introEnd();
-  const note = 'Clipurile, muzica și grafica sunt permise, dar încă nedescărcate: le iei din Setări (rotița din colț).';
+  const note = 'Muzica și grafica sunt permise, dar încă nedescărcate: le iei din Setări (rotița din colț).';
   say(S.game && S.game.ok ? describe(S.game) + '\n' + note : note);   // keep the "what to install" message, the note goes under it
 });
 $('#in-reject').addEventListener('click', async () => {
@@ -1130,18 +1214,18 @@ function onMediaEvent(e) {
   if (e.kind === 'start') {
     S.dl = true; S.dlPct = 0; S.dlLabel = '';
     $('#dlcancel').hidden = false;
-    if (!S.busy) { setFill(0); say('Descarc clipurile, muzica și grafica… Poți folosi launcherul între timp; clipurile apar la următoarea pornire.'); }
+    if (!S.busy) { setFill(0); say('Descarc muzica și grafica… Poți folosi launcherul între timp; ele apar la următoarea pornire.'); }
     stRender();
   } else if (e.kind === 'progress') {
     S.dlPct = e.pct; S.dlLabel = e.label || '';
-    if (!S.busy) { $('#fill').style.width = Math.max(0, Math.min(100, e.pct)) + '%'; $('#pct').textContent = Math.round(e.pct) + '%'; if (e.label) $('#logline').textContent = 'Clipuri: ' + e.label; }
+    if (!S.busy) { $('#fill').style.width = Math.max(0, Math.min(100, e.pct)) + '%'; $('#pct').textContent = Math.round(e.pct) + '%'; if (e.label) $('#logline').textContent = 'Descărcare: ' + e.label; }
     stProgress();
   } else if (e.kind === 'done') {
     S.dl = false;
     $('#dlcancel').hidden = true;
     if (!S.busy) { setFill(e.ok ? 100 : 0); $('#pct').textContent = ''; }
     const again = e.ok && S.info.auto_restart !== false;
-    say(e.ok ? 'Clipurile, muzica și grafica sunt descărcate și verificate.' + (again ? ' Launcherul repornește singur în câteva clipe, ca să apară toate.' : ' Clipurile apar la următoarea pornire (sau apasă ▶ din colț).') : (e.error || 'Descărcarea nu s-a terminat.'), e.ok ? '' : 'err');
+    say(e.ok ? 'Muzica și grafica sunt descărcate și verificate.' + (again ? ' Launcherul repornește singur în câteva clipe, ca să apară.' : ' Apar la următoarea pornire.') : (e.error || 'Descărcarea nu s-a terminat.'), e.ok ? '' : 'err');
     loadIntroInfo().then(loadMedia).then((m) => { stRender(); if (again && m && m.choice === 'on' && m.ready) rstPlan(); });
   }
 }
@@ -1170,14 +1254,17 @@ function stRender() {
   $('#st-rm').hidden = busy || !(m.removable !== undefined ? m.removable : anyFile);
   if (!$('#st-rm').classList.contains('sure')) $('#st-rm').textContent = 'Șterge fișierele';
   $('#st-bar').hidden = !busy;
+  const stale = (m.stale || []).length > 0;                 // the clip archives of an earlier version: the clips come from YouTube now
+  $('#st-stale').hidden = $('#st-stale-rm').hidden = !stale || busy;
+  if (stale) $('#st-stale').textContent = 'Clipurile descărcate de versiunea veche (' + m.stale.join(', ') + ', ' + m.stale_h + ') nu mai sunt necesare: clipurile se văd acum direct de pe YouTube. Le poți șterge ca să eliberezi spațiu; până atunci se mai redau de pe calculator.';
   if (busy) { stProgress(); return; }
   const fr = m.free_h ? ' Spațiu liber' + (m.drive ? ' pe ' + m.drive : '') + ': ' + m.free_h + '.' : '';
-  if (!m.configured) stNote('Descărcarea clipurilor nu este disponibilă în această versiune.', 'warn');
-  else if (m.ready) stNote('Fișierele sunt pe calculator (' + m.total_h + ', în ' + m.dir + ').' + (on ? ' Clipurile apar la pornire.' : ' Alegerea este oprită, deci clipurile nu se arată.'), on ? 'ok' : '');
+  if (!m.configured) stNote('Descărcarea muzicii și a graficii nu este disponibilă în această versiune (clipurile se văd de pe YouTube, după ce le permiți).', 'warn');
+  else if (m.ready) stNote('Fișierele sunt pe calculator (' + m.total_h + ', în ' + m.dir + ').' + (on ? ' Clipurile se văd la pornire, de pe YouTube.' : ' Alegerea este oprită, deci nu se arată clipurile, muzica și grafica.'), on ? 'ok' : '');
   else if (m.need && !m.enough) stNote('Nu este destul spațiu: ai nevoie de ' + m.need_h + '.' + fr, 'bad');
-  else if (m.choice === 'ask') stNote('Încă nu ai ales. Dacă le permiți, se descarcă ' + m.need_h + '.' + fr, '');
+  else if (m.choice === 'ask') stNote('Încă nu ai ales. Dacă le permiți, se descarcă ' + m.need_h + ' (muzica și grafica), iar clipurile se văd de pe YouTube.' + fr, '');
   else if (on) stNote('Lipsesc fișierele (' + m.need_h + ' de descărcat).' + fr, 'warn');
-  else stNote('Oprit: clipurile nu se descarcă și nu se arată. Dacă le permiți, se descarcă ' + m.need_h + '.' + fr, '');
+  else stNote('Oprit: clipurile, muzica și grafica nu se arată, nu se descarcă nimic și nu mă conectez la YouTube. Dacă le permiți, se descarcă ' + m.need_h + '.' + fr, '');
 }
 async function stOpen() {
   if (intro.on || !$('#settings').hidden) return;
@@ -1248,6 +1335,13 @@ $('#st-dl').addEventListener('click', async () => {
   if (r && r.error) stNote(r.error, 'bad');
 });
 $('#st-cancel').addEventListener('click', () => { api('media_cancel').catch(() => {}); });
+$('#st-stale-rm').addEventListener('click', async () => {
+  let r;
+  try { r = await api('media_clean_stale'); } catch (x) { r = { ok: false, error: x.message }; }
+  await loadIntroInfo(); await loadMedia(); stRender();
+  if (r && r.ok) say('Am șters clipurile vechi' + (r.removed && r.removed.length ? ' (' + r.removed.join(', ') + ')' : '') + '. Clipurile se văd acum de pe YouTube.');
+  else stNote((r && r.error) || 'Nu am putut șterge clipurile vechi.', 'bad');
+});
 let sureTimer = 0;
 $('#st-rm').addEventListener('click', async () => {
   const b = $('#st-rm');

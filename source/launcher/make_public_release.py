@@ -275,12 +275,29 @@ def audit_manifest(root, rep, repo=None):
         rep.error('manifest.json: the media address points to %s, not to the new repository %s. Run media_release.bat --repo %s --tag %s, then build.bat again'
                   % (m.group(1), repo, repo, m.group(2)))
     for f in media.get('files', []):
-        if not re.fullmatch(r'(intro\d{0,3}|launcher_extras)\.xp3', f.get('name', '')):
-            rep.error('manifest.json: unexpected media file name "%s"' % f.get('name'))
+        if not re.fullmatch(r'launcher_extras\.xp3', f.get('name', '')):
+            rep.error('manifest.json: unexpected media file name "%s" (the promotional clips come from YouTube, they are never a download)' % f.get('name'))
         elif not f.get('size') or not re.fullmatch(r'[0-9a-f]{64}', f.get('sha256', '')):
             rep.warn('manifest.json: %s has no size / checksum yet: players would not get it. Run media_release.bat, then build.bat again' % f['name'])
     rep.note('manifest.json: %d components (each with its difference file), media address %s, %d media file(s) listed (they are NOT in this folder)'
              % (len(man.get('components', [])), base, len(media.get('files', []))))
+    yt = man.get('youtube')
+    vids = yt.get('videos') if isinstance(yt, dict) else None
+    ids = []
+    for v in vids if isinstance(vids, list) else []:
+        vid = str(v.get('id', '')) if isinstance(v, dict) else ''
+        if not re.fullmatch(r'[A-Za-z0-9_-]{11}', vid):
+            rep.error('manifest.json: "%s" in the youtube list is not a YouTube video id (11 letters, digits, - or _)' % vid[:40])
+        elif vid in ids:
+            rep.error('manifest.json: the YouTube video %s is listed twice' % vid)
+        else:
+            ids.append(vid)
+            if not str(v.get('by', '')).strip():
+                rep.warn('manifest.json: the YouTube clip %s has no "by" (the channel it comes from)' % vid)
+    if ids:
+        rep.note('manifest.json: %d official YouTube clip(s), played through YouTube\'s embedded player (nothing is downloaded)' % len(ids))
+    else:
+        rep.warn('manifest.json: no YouTube clips are listed: the launcher would show no promotional clips')
     return man
 
 

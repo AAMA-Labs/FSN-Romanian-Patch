@@ -24,9 +24,11 @@ USING IT
 
 OPTIONAL: CLIPS, MUSIC, ARTWORK (only with your permission)
   Not in the program, not in this repository. After the terms the launcher asks once. "No": nothing is downloaded,
-  the launcher has a plain look of its own and no music. "Yes": it downloads the files from the Release "media-v1"
-  (resumable, size and SHA-256 verified). The clips are used ONLY as promotional material to promote the game and
-  the anime series. You can change your mind any time in Settings (switch, download, delete). The files go to
+  nothing is requested from YouTube, the launcher has a plain look of its own and no music. "Yes": the CLIPS ARE NOT
+  DOWNLOADED, they are official clips of ufotable / TYPE-MOON played through YouTube's own embedded player (needs
+  internet; YouTube/Google receives your IP address when a clip plays); the music and the artwork (a few MB) are
+  downloaded from the Release "media-v1" (resumable, size and SHA-256 verified). All of it is used ONLY as
+  promotional material to promote the game and the anime series. You can change your mind any time in Settings (switch, download, delete). The files go to
   %LOCALAPPDATA%\FSN-RO-Patch\media (not next to the program). If you take the permission back ("no", or the switch
   turned off) they are deleted from your computer. A freshly downloaded copy of the program asks again.
   The rights to those files belong to their owners (TYPE-MOON, Aniplex, ufotable, Yuki Kajiura, ...).

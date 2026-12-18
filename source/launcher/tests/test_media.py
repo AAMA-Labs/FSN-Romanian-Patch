@@ -10,6 +10,7 @@ TOOLS = os.environ.get('FSN_TOOLS')
 sys.path.insert(0, TOOLS) if TOOLS else None
 TMP = tempfile.mkdtemp(prefix='fsnmedia_')
 os.environ['APPDATA'] = os.path.join(TMP, 'appdata')
+os.environ.setdefault('FSN_NO_YOUTUBE', '1')          # the clips of these tests are files; the YouTube clips have their own tests (test_youtube.py)
 import installer as I
 import pack_intro as PI
 
@@ -671,7 +672,7 @@ class MediaTests(unittest.TestCase):
 
     # ---- terms
     def test_terms_have_a_version_and_can_be_rejected(self):
-        self.assertEqual(I.NOTICE_VERSION, '3')
+        self.assertEqual(I.NOTICE_VERSION, '4')
         self.core.save_config(notice_ok='1')                                              # accepted in v0.7: the new text (clips, rights) must be accepted again
         self.assertFalse(self.core.intro_state()['notice_ok'])
         api = I.Api(self.core)
@@ -694,12 +695,15 @@ class MediaTests(unittest.TestCase):
 
     # ---- the helper that fills in sizes and checksums before a release
     def test_media_release_script_fills_the_manifest(self):
+        """Only launcher_extras.xp3 is released: clip archives lying next to it are ignored, and the "youtube" list is never touched."""
         import contextlib, io
         import media_release as MR
         folder = self.d / 'rel'
         folder.mkdir()
+        extras = self.arch[self.names[0]]                                                          # any readable XP3 archive will do
+        (folder / 'launcher_extras.xp3').write_bytes(extras)
         for n in self.names:
-            (folder / n).write_bytes(self.arch[n])
+            (folder / n).write_bytes(self.arch[n])                                                 # old clip archives: not released any more
         man = self.d / 'm.json'
         shutil.copy(ROOT / 'patch_files' / 'manifest.json', man)
         before = json.loads(man.read_text(encoding='utf-8'))
@@ -708,24 +712,26 @@ class MediaTests(unittest.TestCase):
             rc = MR.main([str(folder), '--manifest', str(man), '--assets', str(self.d / 'no_assets')])
         self.assertEqual(rc, 0, out.getvalue())
         after = json.loads(man.read_text(encoding='utf-8'))
-        self.assertEqual([f['name'] for f in after['media']['files']], self.names)
-        for f in after['media']['files']:
-            self.assertEqual(f['size'], len(self.arch[f['name']]))
-            self.assertEqual(f['sha256'], hashlib.sha256(self.arch[f['name']]).hexdigest())
+        self.assertEqual([f['name'] for f in after['media']['files']], ['launcher_extras.xp3'])      # never a clip archive
+        f = after['media']['files'][0]
+        self.assertEqual(f['size'], len(extras)); self.assertEqual(f['sha256'], hashlib.sha256(extras).hexdigest())
         self.assertEqual(after['media']['base_url'], before['media']['base_url'])                 # the address of the Release is kept
-        self.assertEqual({k: v for k, v in after.items() if k != 'media'}, {k: v for k, v in before.items() if k != 'media'})   # nothing else changes
+        self.assertEqual({k: v for k, v in after.items() if k != 'media'}, {k: v for k, v in before.items() if k != 'media'})   # nothing else changes (the YouTube list too)
         self.assertEqual(list(after), list(before))                                               # not even the order of the sections
-        self.assertIn('releases/new', out.getvalue())
+        self.assertIn('releases/new', out.getvalue()); self.assertNotIn('intro', out.getvalue().split('Now, on GitHub')[1].replace('intro.xp3 / intro2.xp3', ''))
         with contextlib.redirect_stdout(io.StringIO()):                                           # another repository / tag
             MR.main([str(folder), '--manifest', str(man), '--repo', 'someone/else', '--tag', 'media-v9', '--assets', str(self.d / 'no_assets')])
         self.assertEqual(json.loads(man.read_text(encoding='utf-8'))['media']['base_url'], 'https://github.com/someone/else/releases/download/media-v9/')
-        (folder / 'intro3.xp3').write_bytes(b'not an archive' * 100)                              # a damaged archive is reported
+        bad = self.d / 'rel2'; bad.mkdir()
+        (bad / 'launcher_extras.xp3').write_bytes(b'not an archive' * 100)                        # a damaged archive is reported
         with contextlib.redirect_stdout(out):
-            self.assertEqual(MR.main([str(folder), '--manifest', str(man), '--assets', str(self.d / 'no_assets')]), 1)
-        self.assertEqual([f['name'] for f in json.loads(man.read_text(encoding='utf-8'))['media']['files']], self.names)
-        # the checksums are real SHA-256 values
+            self.assertEqual(MR.main([str(bad), '--manifest', str(man), '--assets', str(self.d / 'no_assets')]), 1)
+        none = self.d / 'rel3'; none.mkdir(); (none / 'intro.xp3').write_bytes(self.arch[self.names[0]])
+        with self.assertRaises(SystemExit):                                                       # a folder with clip archives only: nothing to release
+            with contextlib.redirect_stdout(io.StringIO()):
+                MR.main([str(none), '--manifest', str(man), '--assets', str(self.d / 'no_assets')])
         files = json.loads(man.read_text(encoding='utf-8'))['media']['files']
-        self.assertTrue(all(re.fullmatch(r'[0-9a-f]{64}', f['sha256']) for f in files))
+        self.assertTrue(all(re.fullmatch(r'[0-9a-f]{64}', x['sha256']) for x in files))
 
     # ---- volume and language
     def test_volume_and_language(self):
@@ -790,7 +796,7 @@ class MediaTests(unittest.TestCase):
         self.assertTrue(media['base_url'].startswith('https://github.com/') and media['base_url'].endswith('/'))
         self.assertTrue(media['files'])
         for f in media['files']:
-            self.assertRegex(f['name'], r'^(intro\d{0,3}|launcher_extras)\.xp3$')
+            self.assertRegex(f['name'], r'^launcher_extras\.xp3$')                           # the clips come from YouTube: no clip archive in the list
             if f['name'] == 'launcher_extras.xp3' and not f['size']:                      # placeholder until media_release has packed the artwork
                 self.assertEqual(f.get('sha256', ''), '')
                 continue

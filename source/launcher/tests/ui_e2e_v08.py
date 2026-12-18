@@ -97,7 +97,7 @@ def start(tag, cfg, lc=None, extra=None):
     (appdata / 'FSN-RO-Patch' / 'config.json').write_text(json.dumps(c), encoding='utf-8')
     prog = d / 'Translation'; prog.mkdir()
     noassets = d / 'noassets'; noassets.mkdir()
-    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_INTRO_ASSETS=str(noassets))
+    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_NO_YOUTUBE='1', FSN_INTRO_ASSETS=str(noassets))
     env.update(extra or {})                          # (scenario L switches the restart back on)
     p = subprocess.Popen([sys.executable, '-B', str(lc / 'installer.py'), '--browser', '--no-open'], cwd=str(lc), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
     procs.append(p)
@@ -162,7 +162,7 @@ async def main():
         check(await pg.evaluate("document.activeElement.id") == 'in-ok', 'A: and the left arrow back to Confirm')
         await pg.click('#in-ok')
         await wait_phase(pg, 'media', 4000)
-        check(A['cfg']().get('notice_ok') == '3', 'A: Confirm is remembered (terms version 3)')
+        check(A['cfg']().get('notice_ok') == '4', 'A: Confirm is remembered (terms version 4)')
         await pg.wait_for_function("!document.querySelector('#md-allow').disabled", timeout=6000)
         await pg.wait_for_timeout(500)
         await pg.screenshot(path=str(OUT / 'v2_media.png'))
@@ -218,12 +218,12 @@ async def main():
         check(not await pgc.is_visible('#in-auto'), 'C: no countdown, it waits for the person')
         await pgc.keyboard.press('Enter')
         await wait_gone(pgc, 5000)
-        check(C['cfg']().get('notice_ok') == '3', 'C: Enter on Confirm is remembered')
+        check(C['cfg']().get('notice_ok') == '4', 'C: Enter on Confirm is remembered')
         await pgc.close()
         C['proc'].terminate()
 
         # ============ D: terms already accepted, intro on, clips not decided yet -> logo, terms (auto), the question; Allow downloads
-        D = start('D', {'notice_ok': '3'})
+        D = start('D', {'notice_ok': '4'})
         pgd = await ctx.new_page(); watch(pgd)
         reqs = []
         pgd.on('request', lambda r: reqs.append((r.url, r.post_data)) if '/api/' in r.url else None)
@@ -398,7 +398,7 @@ async def main():
         await pgd.click('#st-done')
 
         # ============ F: allowed before, but the files are not here (a reinstall): the question comes back with a note and a Later button
-        F = start('F', {'notice_ok': '3', 'media': 'on', 'intro': False})
+        F = start('F', {'notice_ok': '4', 'media': 'on', 'intro': False})
         pgf = await ctx.new_page(); watch(pgf)
         n0 = len(H.hits)
         await pgf.goto(F['url'])
@@ -436,7 +436,7 @@ async def main():
         check(not await shown(pgf), 'F: with the files in place it does not ask any more')
         await pgf.close()
         # ============ E: the intro with a real clip: the track must not run on behind it, it starts from its beginning when the intro ends
-        E = start('E', {'notice_ok': '3', 'media': 'on'}, LC_E)
+        E = start('E', {'notice_ok': '4', 'media': 'on'}, LC_E)
         (E['prog'] / 'intro.xp3').write_bytes(real_clip)
         (E['prog'] / 'launcher_extras.xp3').write_bytes(files['launcher_extras.xp3'])
         pge = await ctx.new_page(); watch(pge)
@@ -465,7 +465,7 @@ async def main():
         check((await pge.evaluate("__fsnTrack().gain")) > 0.3, 'E: and fades in')
         check(not [e for e in errs if 'favicon' not in e and '404' not in e and 'Failed to load resource' not in e], 'no page errors: %s' % errs[:3])
         # ============ H: the .exe was deleted and downloaded again (a new copy): the terms and the question come back, as at a first install
-        Hh = start('H', {'notice_ok': '3', 'media': 'off', 'music_volume': 35, 'install_stamp': 'old-copy'}, extra={'FSN_TEST_STAMP': 'new-copy'})
+        Hh = start('H', {'notice_ok': '4', 'media': 'off', 'music_volume': 35, 'install_stamp': 'old-copy'}, extra={'FSN_TEST_STAMP': 'new-copy'})
         pgh = await ctx.new_page(); watch(pgh)
         await pgh.goto(Hh['url'])
         await wait_phase(pgh, 'notice', 8000)
@@ -479,13 +479,13 @@ async def main():
         await pgh.click('#md-deny')
         await wait_gone(pgh, 4000)
         Hh['proc'].terminate(); Hh['proc'].wait(timeout=10)
-        Hh2 = start('H2', {'notice_ok': '3', 'media': 'off', 'intro': False, 'install_stamp': 'same-copy'}, extra={'FSN_TEST_STAMP': 'same-copy'})
+        Hh2 = start('H2', {'notice_ok': '4', 'media': 'off', 'intro': False, 'install_stamp': 'same-copy'}, extra={'FSN_TEST_STAMP': 'same-copy'})
         pgh2 = await ctx.new_page(); watch(pgh2)
         await pgh2.goto(Hh2['url'])
         await pgh2.wait_for_timeout(2500)
         check(not await shown(pgh2) and Hh2['cfg']().get('media') == 'off', 'H: the same copy at the next start: nothing is asked again')
         # ============ K: a new copy of the program finds the files of the earlier install: the answers come back, and "Nu permit" deletes those files
-        K = start('K', {'notice_ok': '3', 'media': 'on', 'intro': False, 'install_stamp': 'old-copy'}, extra={'FSN_TEST_STAMP': 'new-copy'})
+        K = start('K', {'notice_ok': '4', 'media': 'on', 'intro': False, 'install_stamp': 'old-copy'}, extra={'FSN_TEST_STAMP': 'new-copy'})
         K['media'].mkdir(parents=True, exist_ok=True)
         for n, bb in files.items(): (K['media'] / n).write_bytes(bb)
         pgk = await ctx.new_page(); watch(pgk)
@@ -510,7 +510,7 @@ async def main():
 
         # ============ L: when the download is finished the launcher restarts by itself (a countdown with a way out; never in the middle of something)
         async def downloaded(tag, cfg_extra=None):
-            X = start(tag, dict({'notice_ok': '3', 'media': 'ask', 'intro': False}, **(cfg_extra or {})), extra={'FSN_NO_AUTORESTART': ''})
+            X = start(tag, dict({'notice_ok': '4', 'media': 'ask', 'intro': False}, **(cfg_extra or {})), extra={'FSN_NO_AUTORESTART': ''})
             pgx = await ctx.new_page(); watch(pgx)
             await pgx.goto(X['url'])
             await wait_phase(pgx, 'media', 8000)
@@ -566,7 +566,7 @@ async def main():
         check(L2['proc'].poll() is not None, 'L: after the countdown the old process closes by itself (%.1f s)' % (time.time() - t_end))
         lg = L2['log'].read_text(encoding='utf-8') if L2['log'].exists() else ''
         check('restart: a new copy was started' in lg, 'L: and the log says that a new copy was started')
-        check(L2['cfg']().get('media') == 'on' and L2['cfg']().get('notice_ok') == '3', 'L: the answers are kept for the new copy %s' % {k: L2['cfg']().get(k) for k in ('media', 'notice_ok')})
+        check(L2['cfg']().get('media') == 'on' and L2['cfg']().get('notice_ok') == '4', 'L: the answers are kept for the new copy %s' % {k: L2['cfg']().get(k) for k in ('media', 'notice_ok')})
         # L3: "Repornește acum" does not wait for the countdown
         L3, pgl3 = await downloaded('L3')
         await pgl3.wait_for_function("!document.querySelector('#rst').hidden && !document.querySelector('#rst-go').hidden", timeout=30000)

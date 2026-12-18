@@ -11,11 +11,11 @@ game.mkdir()
 (game / 'Fate.exe').write_bytes(b'MZ')
 appdata = tmp / 'appdata'
 (appdata / 'FSN-RO-Patch').mkdir(parents=True)
-(appdata / 'FSN-RO-Patch' / 'config.json').write_text(json.dumps({'game': str(game), 'intro': False, 'notice_ok': '3', 'media': 'off'}), encoding='utf-8')
+(appdata / 'FSN-RO-Patch' / 'config.json').write_text(json.dumps({'game': str(game), 'intro': False, 'notice_ok': '4', 'media': 'off'}), encoding='utf-8')
 state = tmp / 'locale.json'
 state.write_text(json.dumps({'live': 'en-US', 'cfg': 'en-US', 'uac': 0}), encoding='utf-8')
 prog = tmp / 'Translation'; prog.mkdir()
-env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_FAKE_LOCALE=str(state))
+env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_NO_YOUTUBE='1', FSN_FAKE_LOCALE=str(state))
 proc = subprocess.Popen([sys.executable, '-B', str(ROOT / 'tests' / 'run_with_fake_locale.py'), '--browser', '--no-open'], cwd=str(ROOT), env=env,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
 url = None

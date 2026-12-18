@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>FSN Romanian Patch</title>
 <meta name="viewport" content="width=1120">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -131,10 +132,13 @@
 </div>
 </div>
 
-<!-- start-up intro: logo, fan-project notice, then the person's own video (the ones packed from assets/intro, or intro.mp4 / intro2.mkv ... next to the program for a quick try; one of them at random). Covers the whole window. -->
+<!-- start-up intro: logo, fan-project notice, then one official clip at random: streamed from YouTube through its embedded player (#in-yt; nothing is downloaded),
+     or a video file of the person's own (intro.mp4 ... next to the program, for a quick try). Covers the whole window. -->
 <div id="intro" data-phase="logo" role="dialog" aria-modal="true" aria-label="Introducere">
   <canvas id="in-bg" aria-hidden="true"></canvas>
   <video id="in-video" playsinline preload="auto"></video>
+  <div id="in-yt" aria-label="Clip oficial de pe YouTube"><div id="in-ytp"></div></div>
+  <div id="in-cap" hidden></div>
   <div id="in-wrap">
     <div id="in-logo" aria-hidden="true">
       <div class="lg-glow"></div>
@@ -149,16 +153,16 @@
       <h2 id="in-notice-h">Termeni de utilizare · proiect independent de fani</h2>
       <p>Acest patch este un proiect neoficial, realizat de <b>AAMA Labs</b>, dezvoltator independent, în scop educativ și fără profit. Nu este realizat, aprobat sau susținut de TYPE-MOON și nu are nicio legătură oficială cu aceștia.</p>
       <p><b>Toate drepturile asupra Fate/stay night</b> (jocul, personajele, textul, imaginile, muzica) <b>sunt rezervate TYPE-MOON</b>, dezvoltatorii originali. Programul și patch-ul <b>nu conțin nimic din joc</b> (fișiere, text original, imagini sau muzică): ai nevoie de propria ta copie, iar patch-ul se construiește pe calculatorul tău din fișierele ei. Programul și traducerea în română: © AAMA Labs.</p>
-      <p class="cv"><b>Clipuri promoționale (CV și PV), muzică și grafică.</b> Clipurile pe care launcherul le poate reda la pornire, melodia de fundal și imaginile cu logo-ul și fundalul jocului sunt materiale protejate, ale TYPE-MOON, Aniplex, ufotable, Yuki Kajiura și ale altor titulari. Sunt folosite exclusiv ca material promoțional, pentru a promova jocul și seria anime, și în niciun alt scop. Ele nu fac parte din program: se descarcă doar dacă le permiți, printr-o singură alegere pentru toate. Fără permisiune, launcherul are un aspect simplu, propriu, și nu redă muzică. Dacă retragi permisiunea, fișierele descărcate se șterg de pe calculator.</p>
+      <p class="cv"><b>Clipuri promoționale (CV și PV), muzică și grafică.</b> Clipurile sunt oficiale, de pe canalele YouTube ale ufotable și TYPE-MOON: <b>nu se descarcă</b>, ci se văd prin playerul încorporat al YouTube, care primește adresa ta IP și poate folosi cookie-uri. Melodia de fundal și imaginile cu logo-ul și fundalul jocului sunt materiale protejate ale TYPE-MOON, Aniplex, ufotable, Yuki Kajiura și ale altor titulari. Toate sunt folosite exclusiv ca material promoțional, pentru a promova jocul și seria anime. Se arată doar dacă le permiți, printr-o singură alegere pentru toate. Fără permisiune, launcherul are un aspect simplu, nu redă muzică și nu se conectează la YouTube. Dacă retragi permisiunea, fișierele descărcate se șterg.</p>
       <p>Fișierele originale ale jocului nu sunt suprascrise, dar folosești patch-ul pe propria ta răspundere. AAMA Labs nu își asumă nicio răspundere pentru eventualele daune aduse jocului, fișierelor sau calculatorului tău.</p>
-      <p class="en">Unofficial project by AAMA Labs, an independent developer, not affiliated with or endorsed by TYPE-MOON. All rights to Fate/stay night belong to TYPE-MOON, the original developers. This program and the patch contain no game material (no files, original text, images or music); you need your own copy, and the patch is built on your computer from it. The optional promotional clips (CVs and PVs), music and artwork belong to their respective owners, are not part of the program, are downloaded only if you allow it, and are used solely as promotional material to promote the game and the anime series. Without your permission the launcher uses a plain look of its own and plays no music. Use at your own risk.</p>
+      <p class="en">Unofficial project by AAMA Labs, an independent developer, not affiliated with or endorsed by TYPE-MOON. All rights to Fate/stay night belong to TYPE-MOON, the original developers. This program and the patch contain no game material (no files, original text, images or music); you need your own copy, and the patch is built on your computer from it. The optional promotional clips, music and artwork belong to their owners and are not part of the program. The clips are streamed from the official YouTube channels through YouTube's embedded player (nothing is downloaded; YouTube/Google receives your IP address); the music and artwork are downloaded only if you allow it. All of it is used solely as promotional material. Without your permission the launcher uses a plain look, plays no music and does not contact YouTube. Use at your own risk.</p>
       <div class="in-actions"><button id="in-ok" type="button">Confirm · Continuă</button><button id="in-reject" type="button" class="alt">Refuz · Închide launcherul</button><span class="in-hint">Enter = Confirm</span></div>
       <div id="in-auto" hidden><i></i></div>
     </section>
     <section id="in-media" aria-labelledby="in-media-h">
       <h2 id="in-media-h">Clipuri, muzică și grafică (opțional)</h2>
-      <p>Launcherul poate reda la pornire clipuri promoționale (PV și CV) ale jocului și ale seriilor anime Fate, poate reda o melodie de fundal și poate afișa logo-ul și fundalul jocului. Sunt materiale <b>protejate de drepturi de autor</b>, care aparțin TYPE-MOON, Aniplex, ufotable, Yuki Kajiura și celorlalți titulari, și <b>nu fac parte din program</b>.</p>
-      <p>Dacă le permiți, le descarc pe calculatorul tău, într-un folder al launcherului din profilul tău de utilizator (AppData, nu lângă program), și le folosesc. Dacă nu le permiți, nu se descarcă nimic (iar fișierele descărcate mai înainte se șterg), nu apare niciun clip, nu se aude muzică și launcherul are un aspect simplu, propriu. Poți schimba alegerea oricând din Setări (rotița din colț).</p>
+      <p>Launcherul poate arăta la pornire clipuri promoționale (PV și CV) ale jocului și ale seriilor anime Fate, poate reda o melodie de fundal și poate afișa logo-ul și fundalul jocului. Sunt materiale <b>protejate de drepturi de autor</b>, care aparțin TYPE-MOON, Aniplex, ufotable, Yuki Kajiura și celorlalți titulari, și <b>nu fac parte din program</b>.</p>
+      <p>Dacă le permiți: <b>clipurile se văd direct de pe canalele oficiale YouTube</b>, prin playerul încorporat al YouTube (nu se descarcă nimic, dar ai nevoie de internet, iar YouTube află adresa ta IP când pornește un clip). Melodia, logo-ul și fundalul se descarcă (câțiva MB) într-un folder al launcherului din profilul tău de utilizator (AppData, nu lângă program). Dacă nu le permiți, nu se descarcă nimic (iar fișierele descărcate mai înainte se șterg), nu apare niciun clip, launcherul nu se conectează la YouTube, nu se aude muzică și are un aspect simplu, propriu. Poți schimba alegerea oricând din Setări (rotița din colț).</p>
       <p id="md-resume" hidden>Ai permis deja aceste materiale, dar fișierele lipsesc de pe acest calculator (de exemplu după o reinstalare). Le descarc acum?</p>
       <dl id="md-facts" class="facts" aria-live="polite"></dl>
       <p id="md-warn" aria-live="polite"></p>
@@ -178,11 +182,13 @@
     <div class="st-body">
       <section class="st-sec">
         <h3>Clipuri, muzică și grafică (materiale protejate)</h3>
-        <label class="st-switch"><input id="st-media-on" type="checkbox"><span class="sw" aria-hidden="true"></span><span>Permit clipurile, muzica și grafica protejate de drepturi de autor</span></label>
+        <label class="st-switch"><input id="st-media-on" type="checkbox"><span class="sw" aria-hidden="true"></span><span>Permit clipurile (de pe YouTube), muzica și grafica protejate de drepturi de autor</span></label>
         <p class="st-note" id="st-media-info" aria-live="polite"></p>
         <div class="st-bar" id="st-bar" hidden><i></i></div>
         <div class="st-btns"><button id="st-dl" type="button">Descarcă fișierele</button><button id="st-cancel" type="button" hidden>Oprește descărcarea</button><button id="st-rm" type="button">Șterge fișierele</button></div>
-        <p class="st-small">Aceste materiale sunt folosite exclusiv ca material promoțional, pentru a promova jocul și seria anime, nu pentru alt conținut. Fără permisiune, launcherul nu le descarcă, nu le arată și nu redă muzică. Dacă oprești permisiunea, fișierele descărcate se șterg de pe calculator.</p>
+        <p class="st-note warn" id="st-stale" hidden></p>
+        <div class="st-btns"><button id="st-stale-rm" type="button" hidden>Șterge clipurile vechi</button></div>
+        <p class="st-small">Aceste materiale sunt folosite exclusiv ca material promoțional, pentru a promova jocul și seria anime, nu pentru alt conținut. Clipurile se văd direct de pe canalele oficiale YouTube (nu se descarcă; YouTube află adresa ta IP când pornește un clip); melodia și imaginile se descarcă. Fără permisiune, launcherul nu le descarcă, nu le arată, nu redă muzică și nu se conectează la YouTube. Dacă oprești permisiunea, fișierele descărcate se șterg de pe calculator.</p>
       </section>
       <section class="st-sec">
         <h3>Volumul muzicii</h3>

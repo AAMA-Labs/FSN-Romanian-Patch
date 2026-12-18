@@ -9,6 +9,7 @@ sys.path.insert(0, TOOLS) if TOOLS else None
 TMP = tempfile.mkdtemp(prefix='fsnro_')
 os.environ['APPDATA'] = os.path.join(TMP, 'appdata')
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+os.environ.setdefault('FSN_NO_YOUTUBE', '1')          # the clips of these tests are files; the YouTube clips have their own tests (test_youtube.py)
 import installer as I
 import fsn_pack as P
 import pack_intro as PI
@@ -737,7 +738,7 @@ class T(unittest.TestCase):
             core = I.Core(patch=ROOT / 'patch_files', config=Path(TMP) / 'cfg_manyintro.json')
             core.save_config(media='on')                                    # the promotional clips are shown only when the person allowed them
             api = I.Api(core)
-            self.assertEqual(api.intro_pick(), {'name': '', 'count': 0})                 # nothing there: nothing to play
+            self.assertEqual(api.intro_pick(), {'name': '', 'count': 0, 'kind': 'file', 'title': '', 'by': ''})                 # nothing there: nothing to play
             for n in ('intro.mp4', 'intro2.mkv', 'intro_battle.webm', 'intro 3.mov', 'Intro5.MP4'):
                 (far / n).write_bytes(b'v' * 60)
             for n in ('introduction.mp4', 'battle.mp4', 'intro_logo.png', '._intro.mp4', 'intro.txt'):   # not intro videos

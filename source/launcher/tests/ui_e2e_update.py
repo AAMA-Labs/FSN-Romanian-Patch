@@ -62,7 +62,7 @@ def start(tag, cfg, exe_bytes=OLD):
     cf.write_text(json.dumps(c), encoding='utf-8')
     prog = d / 'prog'; prog.mkdir()
     exe = prog / 'FSN Romanian Patch.exe'; exe.write_bytes(exe_bytes)
-    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1',
+    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_NO_YOUTUBE='1',
                FSN_INTRO_ASSETS=str(d / 'noassets'), FSN_TEST_UPDATE_API=API, FSN_TEST_UPDATE_EXE=str(exe))
     p = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
@@ -79,7 +79,7 @@ fails = []
 def check(cond, what):
     print(('ok   ' if cond else 'FAIL ') + what)
     if not cond: fails.append(what)
-BASE = {'notice_ok': '3', 'media': 'off', 'intro': False}
+BASE = {'notice_ok': '4', 'media': 'off', 'intro': False}
 
 async def banner(pg, t=9000):
     await pg.wait_for_selector('#upd:visible', timeout=t)

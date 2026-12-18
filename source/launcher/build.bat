@@ -126,7 +126,7 @@ echo.
 echo  Done: "%OUT%.exe" is now next to INSTALL.bat.
 if defined PRIV echo  This is the PRIVATE build: it contains copyrighted artwork, music and the finished patch. Keep it on your own computers.
 if not defined PRIV echo  This is the PUBLIC build: no game material, no artwork, no music inside. Run make_public_release.bat to put it in the release folder.
-if exist "%~dp0..\..\intro.xp3" echo  The intro videos are in intro.xp3 (and intro2.xp3 ...) next to it: they are for your own computers (or the Release download).
+if exist "%~dp0..\..\intro.xp3" echo  intro.xp3 (and intro2.xp3 ...) next to it are for your own computers only: the public clips are played from YouTube (list in patch_files\manifest.json).
 echo  (If Windows SmartScreen warns about an unknown publisher: More info, then Run anyway. The program is not signed.)
 goto :end
 

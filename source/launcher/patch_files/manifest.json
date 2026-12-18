@@ -75,23 +75,263 @@
  },
  "media": {
   "title": "Clipuri promoționale, muzică și grafică (materiale protejate)",
-  "note": "Nu fac parte din program și nu sunt în depozitul de cod: se descarcă doar dacă le permite utilizatorul (o singură alegere pentru toate). intro*.xp3 = clipurile, launcher_extras.xp3 = muzica și grafica launcherului. Se încarcă ca fișiere la o versiune (Release) a depozitului; media_release.py completează mărimile și sumele de control.",
+  "note": "Nu fac parte din program și nu sunt în depozitul de cod: se descarcă doar dacă le permite utilizatorul (o singură alegere pentru toate). launcher_extras.xp3 = muzica și grafica launcherului. Clipurile NU se descarcă: se arată prin playerul încorporat YouTube, de pe canalele oficiale (vezi secțiunea youtube). Se încarcă ca fișier la o versiune (Release) a depozitului; media_release.py completează mărimile și sumele de control.",
   "base_url": "https://github.com/AAMA-Labs/FSN-Romanian-Patch/releases/download/media-v1/",
   "files": [
-   {
-    "name": "intro.xp3",
-    "size": 1783643780,
-    "sha256": "f214b3834ebdf4e02b4d7db2d337e36a0ca674df7c76a46b5a1a188888dcfcc6"
-   },
-   {
-    "name": "intro2.xp3",
-    "size": 223495547,
-    "sha256": "90e6b0a4189f2f24cb518be646a2ea4718c0f97712f85c9e82d8fe5f2ae777e8"
-   },
    {
     "name": "launcher_extras.xp3",
     "size": 3422538,
     "sha256": "a8737c999024f490f148b78f067a895210518d46045368a60dbe776158e3454a"
+   }
+  ]
+ },
+ "youtube": {
+  "note": "Clipurile oficiale se arată prin playerul încorporat al YouTube (youtube-nocookie.com), direct de pe canalele oficiale; nu se descarcă și nu se păstrează nimic pe calculator. Pentru a adăuga un clip: id-ul de 11 caractere din adresa lui.",
+  "videos": [
+   {
+    "id": "R9MS3Pwzrio",
+    "title": "Fate/stay night – opening (traseul Fate)",
+    "by": "ufotable"
+   },
+   {
+    "id": "6ZQ5qOsovvI",
+    "title": "Fate/stay night [Unlimited Blade Works] – opening",
+    "by": "ufotable"
+   },
+   {
+    "id": "KnC3QyXawqY",
+    "title": "Fate/stay night [Heaven's Feel] – opening",
+    "by": "ufotable"
+   },
+   {
+    "id": "IeHShG5Bv-8",
+    "title": "Fate/stay night REMASTERED – anunț de lansare (PV)",
+    "by": "TYPE-MOON GAMES"
+   },
+   {
+    "id": "2WEGvgyDf7w",
+    "title": "Fate/stay night REMASTERED – Nintendo Switch / Steam (PV)",
+    "by": "TYPE-MOON GAMES"
+   },
+   {
+    "id": "jGogcUR6Qn0",
+    "title": "Heaven's Feel – PV 01 (filmul I)",
+    "by": "ufotable"
+   },
+   {
+    "id": "sAO_m3vxAls",
+    "title": "Heaven's Feel I. presage flower – CM",
+    "by": "ufotable"
+   },
+   {
+    "id": "DMD3cE2dObA",
+    "title": "Heaven's Feel II. lost butterfly – CM 1",
+    "by": "ufotable"
+   },
+   {
+    "id": "mTFd0fi2VZw",
+    "title": "Heaven's Feel II. lost butterfly – CM 2",
+    "by": "ufotable"
+   },
+   {
+    "id": "_nYlJ2X3QCA",
+    "title": "Heaven's Feel III. spring song – PV",
+    "by": "ufotable"
+   },
+   {
+    "id": "sYexj7qkUyo",
+    "title": "Heaven's Feel III. spring song – PV (lansare)",
+    "by": "ufotable"
+   },
+   {
+    "id": "nWK4t0_iVNo",
+    "title": "Unlimited Blade Works – PV 1",
+    "by": "ufotable"
+   },
+   {
+    "id": "VmaEwaH_90c",
+    "title": "Unlimited Blade Works – PV 2",
+    "by": "ufotable"
+   },
+   {
+    "id": "00rPc-o-9pA",
+    "title": "Unlimited Blade Works – PV 3",
+    "by": "ufotable"
+   },
+   {
+    "id": "wtIxifAjm-c",
+    "title": "Unlimited Blade Works – CM Rin",
+    "by": "ufotable"
+   },
+   {
+    "id": "jyH7wWmjcpQ",
+    "title": "Unlimited Blade Works – CM Saber",
+    "by": "ufotable"
+   },
+   {
+    "id": "Gp8SnwhUp8c",
+    "title": "Unlimited Blade Works – CM Shirou",
+    "by": "ufotable"
+   },
+   {
+    "id": "1dY1b7QbqqI",
+    "title": "Heaven's Feel I. presage flower · trailer 1",
+    "by": "ufotable"
+   },
+   {
+    "id": "USqMTaZqsxg",
+    "title": "Heaven's Feel I. presage flower · trailer 2",
+    "by": "ufotable"
+   },
+   {
+    "id": "hm77UEqtJzY",
+    "title": "Heaven's Feel I. presage flower · trailer oficial",
+    "by": "ufotable"
+   },
+   {
+    "id": "cgcB_8H5Ot4",
+    "title": "Heaven's Feel I. presage flower · making-of: previzualizarea scenelor de acțiune",
+    "by": "ufotable"
+   },
+   {
+    "id": "Fi35pVpZzaY",
+    "title": "Heaven's Feel I. presage flower · Animation Material 01: Saber vs Berserker",
+    "by": "ufotable"
+   },
+   {
+    "id": "y0ShdLEFYZI",
+    "title": "Heaven's Feel I. presage flower · Animation Material 02: Rider vs Saber",
+    "by": "ufotable"
+   },
+   {
+    "id": "7gL0wm-Lo8g",
+    "title": "Heaven's Feel I. presage flower · Animation Material 03: Lancer vs True Assassin",
+    "by": "ufotable"
+   },
+   {
+    "id": "6WigPQZk2pk",
+    "title": "Heaven's Feel I. presage flower · Animation Material 04: Saber/Archer vs Caster",
+    "by": "ufotable"
+   },
+   {
+    "id": "9YnX2iJFG8k",
+    "title": "Heaven's Feel I. presage flower · Animation Material 05: Saber vs True Assassin",
+    "by": "ufotable"
+   },
+   {
+    "id": "cvPJDY2gWUw",
+    "title": "Heaven's Feel I. presage flower · Animation Material 06: Rider vs True Assassin",
+    "by": "ufotable"
+   },
+   {
+    "id": "KntKUYgMn_M",
+    "title": "Heaven's Feel II. lost butterfly · teaser trailer",
+    "by": "ufotable"
+   },
+   {
+    "id": "UrGs7i-flak",
+    "title": "Heaven's Feel II. lost butterfly · teaser 1",
+    "by": "ufotable"
+   },
+   {
+    "id": "AJtV2CXU8jE",
+    "title": "Heaven's Feel II. lost butterfly · CM 1 (variantă)",
+    "by": "ufotable"
+   },
+   {
+    "id": "OJ5XMjfehts",
+    "title": "Heaven's Feel II. lost butterfly · trailer oficial",
+    "by": "ufotable"
+   },
+   {
+    "id": "suGXDpSvhRA",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 01: Rain",
+    "by": "ufotable"
+   },
+   {
+    "id": "5gPfmTguLCA",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 02: Power Game",
+    "by": "ufotable"
+   },
+   {
+    "id": "R1IaAe70kM4",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 03: What to Protect",
+    "by": "ufotable"
+   },
+   {
+    "id": "BJ-Ur9uFvCE",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 05: Nightmare",
+    "by": "ufotable"
+   },
+   {
+    "id": "CX5_E-99GS8",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 06: Last Piece",
+    "by": "ufotable"
+   },
+   {
+    "id": "hTX8Lw6lZgM",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 07: Daylight Reunion",
+    "by": "ufotable"
+   },
+   {
+    "id": "frrvw8f9TK0",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 08: Matou's Heir",
+    "by": "ufotable"
+   },
+   {
+    "id": "P3H6FoluYD8",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 09: Blessing",
+    "by": "ufotable"
+   },
+   {
+    "id": "_G1iya9hXhc",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 10: Sisters Side by Side",
+    "by": "ufotable"
+   },
+   {
+    "id": "p3wDeKx9B1Y",
+    "title": "Heaven's Feel II. lost butterfly · Animation Material 13: A Last Request",
+    "by": "ufotable"
+   },
+   {
+    "id": "hjxkpIpvcOw",
+    "title": "Heaven's Feel III. spring song · teaser 1",
+    "by": "ufotable"
+   },
+   {
+    "id": "iocfN0kJ8bk",
+    "title": "Heaven's Feel III. spring song · teaser 2",
+    "by": "ufotable"
+   },
+   {
+    "id": "EUVO0oPF8I8",
+    "title": "Heaven's Feel III. spring song · trailer CM",
+    "by": "ufotable"
+   },
+   {
+    "id": "plR7xoI4cy0",
+    "title": "Heaven's Feel III. spring song · CM înainte de lansare",
+    "by": "ufotable"
+   },
+   {
+    "id": "rbVAB11sVP8",
+    "title": "Heaven's Feel III. spring song · CM de 30 s",
+    "by": "ufotable"
+   },
+   {
+    "id": "Y6UHaKjA3aU",
+    "title": "Heaven's Feel III. spring song · CM de 15 s",
+    "by": "ufotable"
+   },
+   {
+    "id": "bZ35EAUEecE",
+    "title": "Heaven's Feel III. spring song · Animation Material 01: What makes me happy...",
+    "by": "ufotable"
+   },
+   {
+    "id": "bOX0eXCc0Vk",
+    "title": "Fate/stay night · 20th anniversary concert CM",
+    "by": "Aniplex"
    }
   ]
  },

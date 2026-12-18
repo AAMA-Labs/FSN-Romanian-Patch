@@ -28,7 +28,7 @@ _man = json.loads((LC / 'patch_files' / 'manifest.json').read_text(encoding='utf
 _man['media'] = {}
 (LC / 'patch_files' / 'manifest.json').write_text(json.dumps(_man), encoding='utf-8')
 noassets = tmp / 'noassets'; noassets.mkdir()      # the studio logo packed into the program is left out in scenarios A-H (tested in I)
-env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_INTRO_ASSETS=str(noassets))
+env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_NO_YOUTUBE='1', FSN_INTRO_ASSETS=str(noassets))
 proc = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
 url = None
@@ -91,7 +91,7 @@ async def main():
         check(box[0] >= 0 and box[1] <= 700 and box[2] >= 0 and box[3] <= 1120, 'A: the notice card fits the window %s' % box)
         await pg.click('#in-ok')
         await wait_phase(pg, 'video', 4000)
-        check(cfg().get('notice_ok') == '3', 'A: the click is remembered (notice_ok)')
+        check(cfg().get('notice_ok') == '4', 'A: the click is remembered (notice_ok)')
         await pg.wait_for_function("document.querySelector('#in-video').currentTime > 0.4", timeout=8000)
         await pg.screenshot(path=str(OUT / 'i4_video.png'))
         st = await pg.evaluate("(()=>{const v=document.querySelector('#in-video');return [v.paused,v.videoWidth,v.videoHeight,v.muted,v.readyState]})()")
@@ -200,7 +200,7 @@ async def main():
         check(logf.exists() and 'intro video' in logf.read_text(encoding='utf-8', errors='replace'), 'G: the problem is written to launcher.log')
         (prog / 'intro.mp4').unlink()
         # ---------------- H: arrow keys in the launcher
-        setcfg(intro=False, notice_ok='3')
+        setcfg(intro=False, notice_ok='4')
         await pg.reload()
         await pg.wait_for_function("document.querySelector('#msg').textContent.includes('Am găsit jocul')", timeout=15000)
         await pg.wait_for_timeout(1200)
@@ -283,8 +283,8 @@ async def main():
         prog2 = tmp / 'Translation2'
         prog2.mkdir()
         shutil.copy(tmp / 'intro_away.webm', prog2 / 'intro.webm')
-        setcfg(intro=True, notice_ok='3')
-        env2 = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog2), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1')
+        setcfg(intro=True, notice_ok='4')
+        env2 = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog2), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_NO_YOUTUBE='1')
         env2.pop('FSN_INTRO_ASSETS', None)
         proc2 = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env2,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')

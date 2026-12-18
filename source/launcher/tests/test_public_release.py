@@ -264,6 +264,31 @@ class ManifestAudit(unittest.TestCase):
         root = self.tree('https://github.com/a/b/releases/download/t/', files=[{'name': 'Fate.exe', 'size': 5, 'sha256': 'a' * 64}])
         self.assertTrue(self.run_audit(root, 'a/b').errors)
 
+    def test_the_youtube_list_is_audited_and_clip_archives_are_refused(self):
+        url = 'https://github.com/a/b/releases/download/t/'
+        root = self.tree(url, files=[{'name': 'launcher_extras.xp3', 'size': 5, 'sha256': 'a' * 64}])
+        mp = root / 'source' / 'launcher' / 'patch_files' / 'manifest.json'
+        man = json.loads(mp.read_text(encoding='utf-8'))
+        man['youtube'] = {'videos': [{'id': 'R9MS3Pwzrio', 'title': 't', 'by': 'ufotable'}]}
+        mp.write_text(json.dumps(man), encoding='utf-8')
+        rep = self.run_audit(root, 'a/b')
+        self.assertEqual(rep.errors, []); self.assertEqual(rep.warnings, [])
+        man['youtube']['videos'] += [{'id': 'short', 'by': 'x'}, {'id': 'R9MS3Pwzrio', 'by': 'x'}, {'id': '"><script>x', 'by': 'x'}]
+        mp.write_text(json.dumps(man), encoding='utf-8')
+        rep = self.run_audit(root, 'a/b')
+        self.assertEqual(len(rep.errors), 3, rep.errors)
+        man['youtube'] = {'videos': [{'id': 'abcdefghijk'}]}                                         # no "by": only a warning
+        mp.write_text(json.dumps(man), encoding='utf-8')
+        rep = self.run_audit(root, 'a/b')
+        self.assertEqual(rep.errors, []); self.assertTrue(any('"by"' in w for w in rep.warnings))
+        man['youtube'] = {}
+        mp.write_text(json.dumps(man), encoding='utf-8')
+        self.assertTrue(any('no YouTube clips' in w for w in self.run_audit(root, 'a/b').warnings))
+        for bad in ('intro.xp3', 'intro2.xp3'):                                                      # a clip archive must never be listed as a download again
+            man['media']['files'] = [{'name': bad, 'size': 5, 'sha256': 'a' * 64}]
+            mp.write_text(json.dumps(man), encoding='utf-8')
+            self.assertTrue(any('unexpected media file' in e for e in self.run_audit(root, 'a/b').errors))
+
 
 class ExeAudit(unittest.TestCase):
     def exe(self, extra=b'', size=3000):

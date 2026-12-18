@@ -35,7 +35,7 @@ def start(tag, cfg, extra=None):
     prog = d / 'Translation'; prog.mkdir()
     im.save(prog / 'intro_logo.png')
     noassets = d / 'noassets'; noassets.mkdir()
-    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_INTRO_ASSETS=str(noassets))
+    env = dict(os.environ, APPDATA=str(appdata), PYTHONIOENCODING='utf-8', FSN_PROGRAM_DIR=str(prog), FSN_TEST_NO_LAUNCH='1', FSN_NO_AUTORESTART='1', FSN_NO_YOUTUBE='1', FSN_INTRO_ASSETS=str(noassets))
     env.update(extra or {})
     p = subprocess.Popen([sys.executable, '-B', str(LC / 'installer.py'), '--browser', '--no-open'], cwd=str(LC), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8')
     procs.append(p)
@@ -99,7 +99,7 @@ async def main():
         await ctx.route(re.compile(r'.*/assets/img/(magic|word)\.png.*'), slow)
 
         # ============ A: first start, terms accepted, the studio logo and the pictures arrive late
-        A = start('A', {'notice_ok': '3', 'media': 'on'})
+        A = start('A', {'notice_ok': '4', 'media': 'on'})
         pg = await ctx.new_page()
         errs = []
         pg.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
@@ -172,7 +172,7 @@ async def main():
         A['proc'].terminate()
 
         # ============ B: no intro at the start: the logo of the main window waits for its pictures (word.png comes 0.9 s late)
-        B = start('B', {'notice_ok': '3', 'media': 'on', 'intro': False})
+        B = start('B', {'notice_ok': '4', 'media': 'on', 'intro': False})
         pgb = await ctx.new_page()
         await pgb.add_init_script(INIT)
         await pgb.goto(B['url'])

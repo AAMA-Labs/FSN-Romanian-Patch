@@ -1,19 +1,22 @@
-"""media_release.py - prepares the promotional clips (intro.xp3, intro2.xp3 ...) and the launcher's artwork + music (launcher_extras.xp3)
-for a GitHub Release.
+"""media_release.py - prepares the launcher's artwork + music (launcher_extras.xp3) for a GitHub Release.
 
-The clips, the artwork and the music are other people's material (TYPE-MOON, Aniplex, ufotable, Yuki Kajiura). They are NOT part of the program and NOT committed to the repository
-(.gitignore keeps intro*.xp3 out of git, and a git push refuses files over 100 MB anyway). Players get them through the launcher:
-they allow the clips once, and the launcher downloads the archives from a GitHub Release of this repository.
+The artwork and the music are other people's material (TYPE-MOON, Aniplex, ufotable, Yuki Kajiura). They are NOT part of the program and NOT committed to the repository
+(.gitignore keeps *.xp3 out of git). Players get them through the launcher: they allow the optional material once, and the launcher downloads
+launcher_extras.xp3 (a few MB) from a GitHub Release of this repository.
 
-Run this once, and again whenever the archives change (for example after pack_intro.py / build.bat packed new ones):
+The promotional clips are NOT released as files any more: the launcher plays the official clips from YouTube through YouTube's own embedded
+player (the list is the "youtube" section of patch_files/manifest.json, which this script never touches). intro.xp3 / intro2.xp3 next to the
+exe are only for your own computer now; they are ignored here, so they can never end up in the manifest again.
 
-    python media_release.py                     (looks for intro*.xp3 next to INSTALL.bat, two folders above this file)
+Run this once, and again only when the artwork or the music change:
+
+    python media_release.py                     (looks for launcher_extras.xp3 next to INSTALL.bat, two folders above this file)
     python media_release.py "D:\\somewhere"      (another folder)
     python media_release.py --repo owner/name --tag media-v2
 
 What it does:
-  1. finds intro.xp3, intro2.xp3 ... and checks that each one is a readable XP3 archive,
-  2. computes the size and the SHA-256 of each,
+  1. makes launcher_extras.xp3 from assets/ (img/ and bgm.*) and checks that it is a readable XP3 archive,
+  2. computes its size and SHA-256,
   3. writes them into patch_files/manifest.json (section "media"), with the download address of the Release,
   4. prints the steps to do on GitHub.
 The launcher refuses a download whose size or SHA-256 does not match, so run this BEFORE you build the exe (build.bat packs the manifest in).
@@ -27,7 +30,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-NAME = re.compile(r'(intro\d{0,3}|launcher_extras)\.xp3')
+NAME = re.compile(r'launcher_extras\.xp3')            # the clips are streamed from YouTube: no clip archive is ever listed
 GIB = 1 << 30
 
 
@@ -74,17 +77,17 @@ def prepare(folder, manifest_path, repo=None, tag=None, say=print, progress=None
         say('   (launcher_extras.xp3 not made: %s)' % e)
     arch = find_archives(folder)
     if not arch:
-        raise SystemExit('No intro.xp3 / intro2.xp3 / launcher_extras.xp3 found in %s' % folder)
+        raise SystemExit('No launcher_extras.xp3 found in %s' % folder)
     for p in arch:
         size = p.stat().st_size
         if size <= 0:
             problems.append('%s is empty' % p.name)
             continue
         if not installer.xp3_entries(str(p)):
-            problems.append('%s is not a readable XP3 archive (pack it again with pack_intro.py)' % p.name)
+            problems.append('%s is not a readable XP3 archive (pack it again: delete it and run media_release.py)' % p.name)
             continue
         if size >= 2 * GIB:
-            problems.append('%s is %s: a GitHub Release file may not be larger than 2 GiB (pack_intro.py splits at 1900 MB; pack again)' % (p.name, human(size)))
+            problems.append('%s is %s: a GitHub Release file may not be larger than 2 GiB' % (p.name, human(size)))
         say('   %s: %s' % (p.name, human(size)))
         files.append({'name': p.name, 'size': size, 'sha256': sha256(p, progress)})
     man = json.loads(manifest_path.read_text(encoding='utf-8'))
@@ -105,8 +108,8 @@ def prepare(folder, manifest_path, repo=None, tag=None, say=print, progress=None
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description='Fills in the clip archives (size, SHA-256, download address) in patch_files/manifest.json')
-    ap.add_argument('folder', nargs='?', help='the folder with intro.xp3, intro2.xp3 ... (default: next to INSTALL.bat)')
+    ap = argparse.ArgumentParser(description='Fills in launcher_extras.xp3 (size, SHA-256, download address) in patch_files/manifest.json')
+    ap.add_argument('folder', nargs='?', help='the folder with launcher_extras.xp3 (default: next to INSTALL.bat)')
     ap.add_argument('--repo', help='GitHub repository, owner/name')
     ap.add_argument('--tag', help='the Release tag the files are uploaded under (default: media-v1)')
     ap.add_argument('--manifest', help='manifest.json to update (default: patch_files/manifest.json next to this file)')
@@ -114,7 +117,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     folder = Path(a.folder) if a.folder else HERE.parent.parent
     manifest = Path(a.manifest) if a.manifest else HERE / 'patch_files' / 'manifest.json'
-    print('Archives in %s:' % folder)
+    print('Launcher archive in %s:' % folder)
     r = prepare(folder, manifest, a.repo, a.tag, progress=lambda s: (sys.stdout.write(s), sys.stdout.flush()), assets=a.assets)
     for pr in r['problems']:
         print(' [!] ' + pr)
@@ -127,13 +130,13 @@ def main(argv=None):
     print()
     print('Now, on GitHub (once):')
     print('  1. open  https://github.com/%s/releases/new' % repo)
-    print('  2. "Choose a tag": type  %s  and create it on publish; title e.g. "Promotional clips"' % tag)
+    print('  2. "Choose a tag": type  %s  and create it on publish; title e.g. "Launcher artwork and music"' % tag)
     print('  3. drag these files into the "Attach binaries" box (they are NOT committed to the repository):')
     for f in r['files']:
         print('        %s   (%s)' % (f['name'], human(f['size'])))
     print('  4. Publish release. The repository has to be public for the launcher to download without signing in.')
     print('  5. Rebuild the exe (source\\launcher\\build.bat) so the new sizes and checksums are inside it, then commit and push the code.')
-    print('Whoever hosts these files is responsible for the rights to them (TYPE-MOON / Aniplex / ufotable / Yuki Kajiura).')
+    print('Whoever hosts these files is responsible for the rights to them (TYPE-MOON / Aniplex / ufotable / Yuki Kajiura). The clips are not hosted: they come from YouTube.')
     return 1 if r['problems'] else 0
 
 

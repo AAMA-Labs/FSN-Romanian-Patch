@@ -288,7 +288,7 @@ def screen_work_area():
         return None
 
 
-NOTICE_VERSION = '3'   # raise it when the text of the terms (the fan-project notice) changes: everybody has to accept it again
+NOTICE_VERSION = '4'   # raise it when the text of the terms (the fan-project notice) changes: everybody has to accept it again
 EXTRAS_NAME = 'launcher_extras.xp3'   # the launcher's own artwork and music (Type-Moon / Kajiura material): a download like the clips, never inside the program
 MEDIA_MARGIN = 64 * 1048576      # free space that has to be left over after the download of the promotional clips
 LOOPBACK = ('127.0.0.1', 'localhost', '::1')
@@ -306,6 +306,9 @@ LINKS = {
 }
 VIDEO_EXTS = ('.mp4', '.webm', '.mkv', '.m4v', '.ogv', '.mov')
 MAX_INTRO_VIDEOS = 200
+MAX_YT_VIDEOS = 100
+YT_ID_RE = re.compile(r'[A-Za-z0-9_-]{11}')                       # a YouTube video id (it ends up in the player's address, so nothing else is accepted)
+STALE_CLIP_RE = re.compile(r'intro2?\.xp3(\.part)?', re.I)    # the two clip archives that v0.8.x downloaded: no longer offered (the clips come from YouTube now)
 IntroClip = collections.namedtuple('IntroClip', 'path offset size name')   # a video: where it lies in which file
 LOGO_EXTS = ('.png', '.webp', '.svg', '.jpg', '.jpeg')
 DESIGN = (1120, 700)    # the size of the page's stage (ui/style.css #app, ui/app.js DW/DH); the window has the same shape
@@ -875,6 +878,52 @@ class Core:
         """[(label, path of the file it lies in)] - see intro_clips."""
         return [(lb, c.path) for lb, c in self.intro_clips()]
 
+    @staticmethod
+    def _plain(v, n):
+        """A short single-line text from the manifest (no control characters, no angle brackets)."""
+        return re.sub(r'[\x00-\x1f\x7f<>]+', ' ', str(v or '')).strip()[:n]
+
+    def youtube_videos(self):
+        """The official clips that are played through YouTube's own embedded player (nothing is downloaded, nothing is kept):
+        [{'id', 'title', 'by'}] from the 'youtube' part of manifest.json. Only a valid 11-character video id is accepted. They are offered
+        only when the person allowed the optional material (the same single switch as for the music and the artwork).
+        FSN_NO_YOUTUBE is a switch for the tests."""
+        if not self.media_allowed():
+            return []
+        return self._youtube_all()
+
+    def _youtube_all(self):
+        """The valid videos of the manifest, whatever the person's choice (the window says how many there are before it asks)."""
+        if os.environ.get('FSN_NO_YOUTUBE'):
+            return []
+        sec = self.manifest.get('youtube')
+        src = sec.get('videos') if isinstance(sec, dict) else None
+        out, seen = [], set()
+        for v in src if isinstance(src, list) else []:
+            if not isinstance(v, dict):
+                continue
+            vid = str(v.get('id') or '').strip()
+            if not YT_ID_RE.fullmatch(vid) or vid in seen:
+                continue
+            seen.add(vid)
+            out.append({'id': vid, 'title': self._plain(v.get('title'), 120), 'by': self._plain(v.get('by'), 80)})
+            if len(out) >= MAX_YT_VIDEOS:
+                break
+        return out
+
+    def intro_labels(self):
+        """Every label the intro can play: the clips on this computer (files) first, then the YouTube ones ('yt:<id>')."""
+        return [lb for lb, _ in self.intro_videos()] + ['yt:' + v['id'] for v in self.youtube_videos()]
+
+    def youtube_info(self, label):
+        """{'id', 'title', 'by'} for a 'yt:<id>' label of the list above, else None."""
+        if not isinstance(label, str) or not label.startswith('yt:'):
+            return None
+        for v in self.youtube_videos():
+            if 'yt:' + v['id'] == label:
+                return v
+        return None
+
     def intro_clip(self, label=None):
         """One video by its label (None when there is no such video); no label = the first one."""
         clips = self.intro_clips()
@@ -893,7 +942,7 @@ class Core:
     def pick_intro_video(self, exclude=()):
         """The label of a random intro video, never the one played last time when there is another one;
         `exclude` = labels that could not be played just now. '' when there is nothing to play."""
-        pool = [lb for lb, _ in self.intro_videos() if lb not in exclude]
+        pool = [lb for lb in self.intro_labels() if lb not in exclude]
         if not pool:
             return ''
         last = self.load_config().get('intro_last', '')
@@ -919,12 +968,12 @@ class Core:
 
     def intro_state(self):
         cfg = self.load_config()
-        vids = [lb for lb, _ in self.intro_videos()]
+        vids = self.intro_labels()
         lg = self.intro_media('logo')
         return {'enabled': bool(cfg.get('intro', True)), 'notice_ok': cfg.get('notice_ok') == NOTICE_VERSION,
                 'media': cfg.get('media') if cfg.get('media') in ('on', 'off') else 'ask',
                 'media_missing': bool(self.media_state()['missing']),
-                'video': bool(vids), 'video_name': vids[0] if vids else '', 'videos': vids,
+                'video': bool(vids), 'video_name': vids[0] if vids else '', 'videos': vids, 'youtube': len(self.youtube_videos()),
                 'logo': bool(lg), 'logo_name': lg.name if lg else ''}
 
     # ---- the promotional clips (PV / CV): not part of the program, downloaded only when the person allows it
@@ -1074,6 +1123,22 @@ class Core:
                 pass
         return 0
 
+    def stale_clips(self):
+        """The clip archives of an earlier version (intro.xp3, intro2.xp3 ... and their half-finished .part files) that lie in the launcher's own
+        folders: [(path, size)]. They are no longer offered (the clips are streamed from YouTube now); they still play as long as they are there,
+        and the person can delete them (about 1.9 GB). What lies next to the program is never listed, and neither is a file the manifest still names."""
+        names = {f['name'] for f in self.media_files()}
+        out = []
+        for d in self.media_dirs()[:-1]:
+            try:
+                for n in sorted(os.listdir(d)):
+                    p = d / n
+                    if STALE_CLIP_RE.fullmatch(n) and n not in names and n[:-5] not in names and p.is_file():
+                        out.append((p, p.stat().st_size))
+            except OSError:
+                pass
+        return out
+
     def media_state(self):
         """Everything the window shows about the clips: the person's choice, the files, how much has to be downloaded, the free space."""
         cfg = self.load_config()
@@ -1102,10 +1167,15 @@ class Core:
                     removable = True
             except OSError:
                 pass
+        stale = self.stale_clips()
+        if stale:
+            removable = True
+        stale_total = sum(sz for _, sz in stale)
         di = drive_info(target)
         free = di.get('free')
         need_all = need + MEDIA_MARGIN if need else 0
-        return {'choice': choice, 'configured': bool(raw) and all(f['urls'] for f in raw), 'files': files, 'total': total, 'total_h': human_size(total),
+        return {'choice': choice, 'stale': sorted({p.name for p, _ in stale}), 'stale_h': human_size(stale_total) if stale_total else '',
+                'youtube': len(self._youtube_all()), 'configured': bool(raw) and all(f['urls'] for f in raw), 'files': files, 'total': total, 'total_h': human_size(total),
                 'need': need, 'need_h': human_size(need), 'free': free, 'free_h': human_size(free) if free is not None else '', 'drive': di.get('drive', ''),
                 'enough': free is None or free >= need_all, 'ready': bool(files) and all(f['ready'] for f in files), 'dir': str(target), 'busy': self.media_busy,
                 'removable': removable, 'missing': choice == 'on' and bool(raw) and all(f['urls'] for f in raw) and not (bool(files) and all(f['ready'] for f in files)) and not self.media_busy}
@@ -1211,9 +1281,26 @@ class Core:
             return {'ok': False, 'removed': [], 'error': 'Oprește mai întâi descărcarea.'}
         return self._wipe_media()
 
+    def media_clean_stale(self):
+        """Deletes only the clip archives of an earlier version (see stale_clips) from the launcher's own folders. {'ok', 'removed', 'error'}"""
+        if self.media_busy:
+            return {'ok': False, 'removed': [], 'error': 'Oprește mai întâi descărcarea.'}
+        return self._wipe_stale()
+
+    def _wipe_stale(self):
+        gone, errs = [], []
+        for p, _ in self.stale_clips():
+            try:
+                p.unlink()
+                gone.append(p.name)
+            except OSError as e:
+                errs.append('%s: %s' % (p.name, e))
+        return {'ok': not errs, 'removed': gone, 'error': '; '.join(errs)}
+
     def _wipe_media(self):
         names = [f['name'] for f in self.media_files()]
-        gone, errs = [], []
+        old = self._wipe_stale()
+        gone, errs = list(old['removed']), ([old['error']] if old['error'] else [])
         for d in self.media_dirs()[:-1]:
             for n in names:
                 for fn in (n, n + '.part'):
@@ -2557,6 +2644,9 @@ class Api:
     def media_remove(self):
         return self._core.media_remove()
 
+    def media_clean_stale(self):
+        return self._core.media_clean_stale()
+
     def reset_choices(self):
         return self._core.reset_choices()
 
@@ -2600,7 +2690,10 @@ class Api:
     def intro_pick(self, exclude=None):
         """Which intro video to play now: a random one (not the last one played), skipping `exclude`."""
         ex = [str(x) for x in (exclude if isinstance(exclude, list) else [])][:MAX_INTRO_VIDEOS]
-        return {'name': self._core.pick_intro_video(ex), 'count': len(self._core.intro_videos())}
+        name = self._core.pick_intro_video(ex)
+        yt = self._core.youtube_info(name)
+        return {'name': name, 'count': len(self._core.intro_labels()), 'kind': 'yt' if yt else 'file',
+                'title': yt['title'] if yt else '', 'by': yt['by'] if yt else ''}
 
     def ack_notice(self):
         self._core.save_config(notice_ok=NOTICE_VERSION)

@@ -21,9 +21,11 @@ What this repository / program contains:
     some root certificates.
 
 What it does NOT contain: any file of the game, its scripts, pictures, music or videos, any artwork, music or
-clip of TYPE-MOON. Those are offered by the launcher only as an optional download that the user must allow,
-from a separate Release, solely as promotional material to promote the game and the anime series. Their
-rights belong to their owners; whoever hosts them is responsible for them.
+clip of TYPE-MOON. The music and the artwork are offered by the launcher only as an optional download that the
+user must allow, from a separate Release; the clips are not hosted anywhere by this project: with the same
+permission the launcher plays official clips from the YouTube channels of ufotable and TYPE-MOON through
+YouTube's embedded player. All of it is used solely as promotional material to promote the game and the anime
+series. Their rights belong to their owners; whoever hosts them is responsible for them.
 
 The Romanian text is a translation of the game's Japanese text. It was made without the involvement of
 TYPE-MOON and is distributed only as difference data for owners of the game. If a rights holder asks for
